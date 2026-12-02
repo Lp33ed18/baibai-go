@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>拜拜 Go</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="top">
+  <h1>拜拜 Go</h1>
+  <a class="small-link" href="/compare">處理前後比較</a>
+</header>
+
+<main>
+  <section class="card start">
+    <label for="start">從哪裡出發？</label>
+    <select id="start" data-testid="start-preset"></select>
+    <p id="start-note" class="note"></p>
+  </section>
+
+  <!-- 1 待機／2 錄音中 -->
+  <section id="talk" class="card center">
+    <button id="talk-btn" class="talk" data-testid="talk-button">按一下說話</button>
+    <div id="rec-info" class="rec-info hidden">
+      <div id="rec-timer" class="rec-timer">0 秒</div>
+      <div class="levels" id="levels"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+      <p class="note">說完停一下會自動送出，或再按一下</p>
+    </div>
+    <div class="chips" id="quick">
+      <button data-say="附近有拜媽祖的廟嗎">想拜媽祖</button>
+      <button data-say="我想求姻緣，要去哪裡拜月老">想求姻緣</button>
+      <button data-say="我想去拜土地公">土地公</button>
+      <button data-say="我腳不好，不要走太遠">腳不好</button>
+    </div>
+    <form id="type-form" class="type-form">
+      <input id="type-input" placeholder="也可以打字，例如：我想去新港奉天宮" aria-label="打字輸入">
+      <button type="submit">送出</button>
+    </form>
+    <div id="retry" class="retry hidden" data-testid="retry-prompt"></div>
+  </section>
+
+  <!-- 3 處理中 -->
+  <section id="processing" class="card hidden">
+    <ol class="steps" id="proc-steps">
+      <li>傳到電腦</li><li>去掉雜音</li><li>辨識中</li><li>找適合的廟</li>
+    </ol>
+  </section>
+
+  <!-- 4 確認 -->
+  <section id="confirm" class="card hidden">
+    <p class="label">我聽到的是：</p>
+    <p class="big" id="confirm-text" data-testid="confirm-text"></p>
+    <div class="chips solid" id="confirm-intent" data-testid="confirm-intent"></div>
+    <div class="row">
+      <button class="primary" id="confirm-yes" data-testid="confirm-yes">對，幫我找</button>
+      <button class="secondary" id="confirm-retry" data-testid="confirm-retry">重說一次</button>
+    </div>
+  </section>
+
+  <!-- 推薦結果 -->
+  <section id="results" class="hidden">
+    <p class="speech" id="speech"></p>
+    <div id="cards"></div>
+  </section>
+
+  <section class="card map-card">
+    <div id="map" data-testid="map"></div>
+    <canvas id="profile" height="120" class="hidden"></canvas>
+    <div id="nav" class="nav hidden">
+      <p class="instruction" id="instruction"></p>
+      <div class="row">
+        <button class="primary" id="sim-walk" data-testid="sim-walk">模擬走路</button>
+        <label class="inline">速度
+          <select id="sim-speed" data-testid="sim-speed">
+            <option value="1">1 倍</option><option value="5">5 倍</option><option value="10" selected>10 倍</option>
+          </select>
+        </label>
+        <button class="secondary" id="gps-nav">用手機定位帶路</button>
+      </div>
+      <div id="offroute" class="alert hidden" data-testid="offroute-alert">好像走錯路了，已經重新找路</div>
+      <div id="arrived" class="arrived hidden" data-testid="arrived">
+        <p class="big">到了！</p>
+        <a id="notify" class="primary button" data-testid="notify-family" target="_blank" rel="noopener">通知家人（LINE）</a>
+      </div>
+    </div>
+    <p class="note" id="map-note">地圖：© OpenStreetMap contributors。路網資料可能不完整，階梯只做提醒。</p>
+  </section>
+</main>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>

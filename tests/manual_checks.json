@@ -1,0 +1,7 @@
+[
+  {"id": "phone_voice", "what": "手機透過 ngrok 網址打開主畫面，按一下說話能辨識並播出回覆", "done": false, "date": ""},
+  {"id": "phone_gps", "what": "手機開啟定位後，起點會用手機 GPS 位置", "done": false, "date": ""},
+  {"id": "phone_line", "what": "手機上按「通知家人」能打開 LINE 分享畫面並選到家人", "done": false, "date": ""},
+  {"id": "readme_install", "what": "本人照 README 從零安裝一次並成功啟動", "done": false, "date": ""},
+  {"id": "eq_listen", "what": "在比較頁聽過 EQ 前後兩段，確認處理後比較清楚", "done": false, "date": ""}
+]

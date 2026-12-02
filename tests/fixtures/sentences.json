@@ -1,0 +1,18 @@
+[
+  {"id": "s1", "text": "我想去拜拜",
+   "expect": {"deity": null, "temple_name_contains": null, "speed_factor": 0.8, "max_walk_min_set": false, "want_bus": false}},
+  {"id": "s2", "text": "附近有拜媽祖的廟嗎",
+   "expect": {"deity": "媽祖", "temple_name_contains": null, "speed_factor": 0.8, "max_walk_min_set": false, "want_bus": false}},
+  {"id": "s3", "text": "我腳不好，不要走太遠",
+   "expect": {"deity": null, "temple_name_contains": null, "speed_factor": 0.55, "max_walk_min_set": true, "want_bus": false}},
+  {"id": "s4", "text": "我想去新港奉天宮",
+   "expect": {"deity": null, "temple_name_contains": "奉天宮", "speed_factor": 0.8, "max_walk_min_set": false, "want_bus": false}},
+  {"id": "s5", "text": "我要坐公車去民雄大士爺廟",
+   "expect": {"deity": null, "temple_name_contains": "大士爺", "speed_factor": 0.8, "max_walk_min_set": false, "want_bus": true}},
+  {"id": "s6", "text": "我想求姻緣，要去哪裡拜月老",
+   "expect": {"deity": "月老", "temple_name_contains": null, "speed_factor": 0.8, "max_walk_min_set": false, "want_bus": false}},
+  {"id": "s7", "text": "我想拜文昌帝君",
+   "expect": {"deity": "文昌", "temple_name_contains": null, "speed_factor": 0.8, "max_walk_min_set": false, "want_bus": false}},
+  {"id": "s8", "text": "我拄拐杖，想去拜土地公",
+   "expect": {"deity": "土地公", "temple_name_contains": null, "speed_factor": 0.55, "max_walk_min_set": false, "want_bus": false}}
+]

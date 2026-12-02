@@ -8,60 +8,147 @@
 
 ## 這是什麼
 
-長輩喜歡到廟裡拜拜，但常因為路不熟、樓梯多、怕走太遠而減少出門。拜拜 Go 讓長輩按一個大按鈕說「我想去拜拜」，就推薦附近合適的廟和路線，並用語音一步一步帶路，抵達後通知家人。
+長輩喜歡到廟裡拜拜，但常因為路不熟、樓梯多、怕走太遠而減少出門。拜拜 Go 讓長輩按一個大按鈕說「我想去拜拜」，就推薦附近合適的廟和路線，用語音一步一步帶路，抵達後用 LINE 通知家人。服務範圍是嘉義縣民雄鄉、新港鄉。
 
-語音最適合長輩，但在戶外常常失靈：周圍吵、長輩講話小聲、高頻聽力退化。所以本組的技術重點是**語音的前後處理**：
+語音最適合長輩，但在戶外常常失靈：周圍吵、長輩講話小聲、高頻聽力退化。所以本專題的技術重點是**語音的前後處理**：
 
 ```
-Microphone
- → Input pre-processing      ← 本組實作：重取樣、語音偵測、頻譜相減降噪、音量正規化
- → Speech-to-Text API        （現成服務）
- → App logic: intent → temple & route recommendation
- → Text-to-Speech API        （現成服務）
- → Output processing         ← 本組實作：聽力補償 EQ、響度正規化
- → Speaker
+麥克風（手機或電腦瀏覽器，錄原始 PCM）
+ → 輸入前處理      ← 自己實作：重取樣 16 kHz、語音偵測（能量＋過零率）、頻譜相減降噪、音量正規化＋限幅
+ → 語音辨識        （faster-whisper small，在自己電腦上跑）
+ → 意圖擷取 → 廟宇與路線推薦（地形坡度、Tobler 步行時間、休息點、公車）
+ → 語音合成        （Windows 內建語音；有 Azure 金鑰就用 Azure）
+ → 輸出處理        ← 自己實作：聽力補償 EQ、響度正規化＋限幅
+ → 喇叭
 ```
 
-介面以語音為主、打字與選單為輔；導航以語音指引為主、螢幕地圖為輔。
+## 功能
 
-路線推薦以**預估步行時間**為主：用地形高度算出沿路的爬升與陡降，依 Tobler 步行速度公式換算時間（再依長輩行動狀況調慢），陡下坡另外扣分，沿途的休息點（座椅、公園、便利商店、廟宇）加分；走太久就改推薦搭公車。詳見 [docs/project-log.md](docs/project-log.md) 第 9 節。
+- **按一下說話**：說完停一下自動送出（最多 10 秒），確認畫面顯示聽到的句子和條件；也可以打字或點快速選項。
+- **找廟**：可以說神明（媽祖、月老、文昌、土地公）、廟名、「腳不好」「拄拐杖」（走路速度調慢）、「不要太遠」、「坐公車」。
+  找神明的順序：當地主祀 → 當地配祀（人工查證並附來源）→ 全台最近的主祀（跨縣市就建議搭車或請家人載）。
+- **路線評分**：`成本 = 預估步行時間 + 陡下坡懲罰`，經過休息點（便利商店、公園、座椅、廟宇）的路段打折。步行速度用 Tobler 公式依坡度計算，再乘上長輩速度係數（一般 0.8、腳不好 0.55）。推薦卡片顯示步行時間、上下坡、休息點和警告，地圖附海拔剖面。
+- **大眾運輸**：走太久或說要坐公車時，查「走到站牌 → 搭車 → 走到廟」的方案（TDX 即時資料，沒有金鑰就用離線時刻表），和純走路比較。
+- **導航**：逐步語音指示。手機可以用 GPS 帶路；展示時用「模擬走路」，地圖上的藍點可以拖曳，拖離路線會提醒走錯路並重新規劃。
+- **通知家人**：抵達後按「通知家人」打開 LINE 分享畫面，自己選家人送出（不需要 LINE API）。
+- **處理前後比較頁**（`/compare`）：混入 0、5、10 dB 噪音，比較降噪前後的波形、頻譜圖、辨識結果和字元錯誤率；以及聽力補償 EQ 前後的 A/B 試聽。
+
+## 安裝與執行（Windows）
+
+需要：Windows 10/11、[Python 3.13](https://www.python.org/downloads/)、網路（第一次執行要下載資料）、麥克風。
+
+1. 下載這個專案（GitHub 頁面的 **Code → Download ZIP** 解壓縮，或用 `git clone https://github.com/Lp33ed18/baibai-go.git`），在 PowerShell 進到專案資料夾。
+
+2. 建立虛擬環境並安裝套件：
+
+   ```powershell
+   python -m venv .venv
+   ```
+
+   ```powershell
+   .venv\Scripts\Activate.ps1
+   ```
+
+   ```powershell
+   pip install -r requirements.txt
+   ```
+
+   如果 `Activate.ps1` 被擋（「因為這個系統上已停用指令碼執行」），先執行 `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` 再試一次。
+
+3. （選用）設定金鑰：把 `.env.example` 複製一份改名成 `.env`，填上 TDX 金鑰（公車即時資料用）。沒有 `.env` 也能用，公車改用離線時刻表。
+
+   ```powershell
+   Copy-Item .env.example .env
+   ```
+
+   - TDX 運輸資料流通服務：到 <https://tdx.transportdata.tw/> 註冊，會員中心 → API 金鑰，把 Client Id、Client Secret 填進 `TDX_CLIENT_ID`、`TDX_CLIENT_SECRET`。
+   - 選填 Azure 語音合成：`AZURE_SPEECH_KEY`、`AZURE_SPEECH_REGION`。
+   - 程式只從專案資料夾的 `.env` 讀金鑰；`.env` 不會進 git，請不要把它傳給別人。
+
+4. 啟動：
+
+   ```powershell
+   python app.py
+   ```
+
+   **第一次執行會自動下載**：語音辨識模型（約 0.5 GB）、OpenStreetMap 步行路網與休息點（約 5–10 分鐘）、內政部地形資料（約 33 MB），全部好了才會自動打開瀏覽器（<http://127.0.0.1:8000/>）。之後啟動大約 30 秒。
+
+   其他選項：`python app.py --port 8001`（換連接埠）、`python app.py --no-browser`（不自動開瀏覽器）。
+
+## 用手機（ngrok）
+
+手機瀏覽器要錄音、定位，必須是 HTTPS 網址，所以用 [ngrok](https://ngrok.com/) 把電腦上的程式轉成 HTTPS 網址：
+
+1. 註冊 ngrok（免費），照官網說明安裝並設定 authtoken（`ngrok config add-authtoken <你的 token>`，token 不要外流）。
+2. 先照上面啟動 `python app.py`，再開另一個 PowerShell：
+
+   ```powershell
+   ngrok http 8000
+   ```
+
+   免費帳號可以在 ngrok 後台領一個固定網址，用 `ngrok http 8000 --url <你的固定網址>` 開，每次網址都一樣。
+3. 用手機打開 ngrok 顯示的 `https://…` 網址。第一次會看到 ngrok 的提醒頁，按 **Visit Site** 即可。
+
+另一個選擇是 Cloudflare 的免費通道：`cloudflared tunnel --url http://localhost:8000`（每次網址不同）。
+
+注意：開著通道時，知道網址的人都能使用你的電腦上的這個程式，用完請關掉 ngrok（Ctrl+C）。
+
+## 驗收
+
+```powershell
+pip install -r requirements-dev.txt
+```
+
+```powershell
+python -m playwright install chromium
+```
+
+```powershell
+python verify.py
+```
+
+最後印出 `OK` 才算完成。驗收條件與介面契約見 [docs/acceptance.md](docs/acceptance.md)。`python verify.py --quick` 只跑快的部分；整批字元錯誤率表：`python tools/run_eval.py --clips tests/fixtures/generated --sentences tests/fixtures/sentences.json --out build/eval/table.csv`。
+
+## 資料來源與授權
+
+| 資料 | 來源 | 授權 |
+|---|---|---|
+| 寺廟名稱、主祀神祇、地址、座標 | 內政部全國宗教資訊網寺廟登記資料（[data.gov.tw 8203](https://data.gov.tw/dataset/8203)），整理成 `data/temples.json`（`tools/build_temples.py`，不含電話與負責人） | 政府資料開放授權條款第 1 版 |
+| 配祀（人工查證） | `data/secondary_deities.json`，每筆附來源。目前：新港奉天宮月老，來源為[自由時報報導](https://news.ltn.com.tw/news/life/breakingnews/3780134) | 只引用事實並附出處 |
+| 地形高度 | 內政部 20 公尺網格數值高程模型，嘉義縣分幅 2025 年版（[data.gov.tw 176927](https://data.gov.tw/dataset/176927)） | 政府資料開放授權條款第 1 版 |
+| 步行路網、休息點、地圖底圖 | © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors | ODbL |
+| 公車站牌、路線、班表 | 交通部 [TDX 運輸資料流通服務](https://tdx.transportdata.tw/) | 依 TDX 資料使用規範 |
+| 語音辨識模型 | [faster-whisper](https://github.com/SYSTRAN/faster-whisper)（OpenAI Whisper small 的 CTranslate2 版本） | MIT |
+
+資料互相衝突時以政府登記資料為準。OpenStreetMap 的資料可能不完整，階梯只做語音提醒、不計分。
+
+## 常見問題
+
+- **一直停在「準備中」**：第一次執行要下載路網和模型，看 PowerShell 視窗的進度訊息；網路慢時可能超過 10 分鐘。下載失敗就關掉重開，已下載的部分會保留在 `cache/`。
+- **瀏覽器說沒辦法使用麥克風**：電腦上用 `http://127.0.0.1:8000` 開才行（不要用區網 IP）；手機一定要用 ngrok 的 https 網址。並在瀏覽器允許麥克風。
+- **沒有聲音／語音很奇怪**：Windows 設定 → 時間與語言 → 語音，安裝「中文（台灣）」語音（曉涵 Yating 或 Hanhan）。
+- **公車查不到**：沒有 `.env` 金鑰時用離線時刻表，班次可能不是最新。鄉間公車班次少，晚上常常沒有車。
+- **辨識不準**：靠近麥克風、說完停一下；很吵的地方可以改用快速選項或打字。
+- **8000 連接埠被占用**：`python app.py --port 8001`。
+- **想重新下載資料**：刪掉 `cache/` 資料夾再啟動。
 
 ## 檔案導覽
 
 | 檔案 | 內容 |
 |---|---|
-| [Midterm_Presentation.pptx](Midterm_Presentation.pptx) | 期中簡報（11 頁、英文，第 5 頁為介面示意動畫，放映模式才會動）。保留期中報告當時的版本，路線評分與動畫內容是舊版 |
-| [Midterm_Script.md](Midterm_Script.md) | 逐頁英文講稿，含時間與建議講者 |
-| [BaiBaiGo_mockup.html](BaiBaiGo_mockup.html) | 可點擊的介面示意（純前端、示範資料），用瀏覽器直接開啟 |
-| [assets/baibaigo_demo.gif](assets/baibaigo_demo.gif) | 介面示意動畫 |
-| [docs/project-log.md](docs/project-log.md) | 討論與決策紀錄：範圍怎麼收斂、簡報修正、助教回饋 |
-| [docs/work-plan.md](docs/work-plan.md) | 目前的分工與六週時程（含期中後的調整） |
-| [tools/](tools/) | 產生簡報與動畫的腳本 |
+| [app.py](app.py) | 主程式入口 |
+| [baibaigo/](baibaigo/) | 主程式：`audio.py`（前後處理）、`stt.py`、`tts.py`、`intent.py`、`temples.py`、`terrain.py`、`routing.py`、`recommend.py`、`nav.py`、`transit.py`、`server.py` |
+| [static/](static/) | 網頁介面（主畫面、比較頁） |
+| [data/](data/) | 整理好的廟宇資料、人工查證的配祀、公車離線時刻表 |
+| [tools/](tools/) | 資料整理、整批評估、產生簡報與動畫的腳本 |
+| [tests/](tests/)、[verify.py](verify.py) | 驗收程式 |
+| [docs/](docs/) | 驗收條件、討論紀錄、分工與時程 |
+| [Midterm_Presentation.pptx](Midterm_Presentation.pptx)、[Midterm_Script.md](Midterm_Script.md) | 期中簡報與講稿（期中當時的版本） |
+| [BaiBaiGo_mockup.html](BaiBaiGo_mockup.html) | 期中的介面示意（示範資料） |
 
-## 重新產生簡報與動畫
+## AI 使用說明
 
-需要 Python 3 與 `python-pptx`、`Pillow`；動畫另需 Windows 上的 Microsoft Edge。
-
-```bash
-pip install python-pptx Pillow
-```
-
-```bash
-python tools/build_deck.py
-```
-
-```bash
-python tools/make_gif.py
-```
-
-輸出都放在 `build/`（不會進版本控制），不會覆蓋根目錄的檔案。根目錄的簡報有幾處在 PowerPoint 裡手動修改過的內容（標題頁成員名單、第 2 頁一個小標題），腳本不會產生這些修改；要更新正式簡報時，記得把手動修改補回去。`make_gif.py` 請在 PowerShell 或命令提示字元裡執行。
-
-## 目前狀態
-
-- 期中報告已完成（2026-11-12）。
-- 介面示意與動畫是純前端，廟宇、距離、回覆都是示範資料，尚未接任何後端或真實地圖。
-- 期中後依助教建議，路線推薦加入坡度與大眾運輸；因為沒有時間實地考察，坡度改用地形資料計算、階梯改為語音提醒不計分，評估改成室內錄華語語音再混入有授權的戶外噪音。詳見 [docs/work-plan.md](docs/work-plan.md) 與 [docs/project-log.md](docs/project-log.md)。
-- 評估用噪音素材只記錄來源與授權，音檔不放在這個 repo。
+本專題使用 Anthropic 的 AI 工具 Claude（Claude Code）輔助程式撰寫、資料查證與文件整理；系統設計、功能取捨與驗收判斷由作者決定，程式以 `verify.py` 自動驗收。
 
 ## 點子來源
 

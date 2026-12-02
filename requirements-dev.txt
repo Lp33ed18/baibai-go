@@ -1,0 +1,7 @@
+# 驗收程式（python verify.py）用的套件；主程式的套件在 requirements.txt
+pytest
+requests
+numpy
+scipy
+pypdf
+playwright

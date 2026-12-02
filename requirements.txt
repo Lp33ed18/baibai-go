@@ -1,0 +1,23 @@
+# 拜拜 Go 主程式（Windows、Python 3.13）
+fastapi==0.165.0
+uvicorn==0.55.0
+python-multipart==0.0.34
+python-dotenv==1.2.4
+requests==2.34.2
+truststore==0.10.5
+numpy==2.5.5
+scipy==1.18.1
+matplotlib==3.11.2
+# 語音辨識與繁體轉換
+faster-whisper==1.2.1
+opencc-python-reimplemented==0.1.7
+# 路網與地形
+osmnx==2.2.0
+networkx==3.7
+pyproj==3.8.0
+# Windows 內建語音合成
+winrt-runtime==4.2.1
+winrt-Windows.Foundation==4!10.0.28000.2957
+winrt-Windows.Foundation.Collections==4!10.0.28000.2957
+winrt-Windows.Media.SpeechSynthesis==4!10.0.28000.2957
+winrt-Windows.Storage.Streams==4!10.0.28000.2957

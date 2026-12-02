@@ -8,3 +8,11 @@
 build/
 __pycache__/
 *.pyc
+
+# Secrets, local environments, caches, personal recordings
+.env
+.venv/
+cache/
+data/human/
+tests/fixtures/generated/
+.pytest_cache/

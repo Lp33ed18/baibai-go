@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>拜拜 Go｜處理前後比較</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="top">
+  <h1>處理前後比較</h1>
+  <a class="small-link" href="/">回主畫面</a>
+</header>
+<main>
+  <section class="card">
+    <h2>輸入端：降噪前後的辨識</h2>
+    <p class="note">上傳或錄一段語音，程式會依選的訊噪比混入粉紅噪音，再分別辨識「只混噪音」和「經過前處理（語音偵測＋頻譜相減＋音量正規化）」的版本。</p>
+    <label for="file">語音檔（WAV）</label>
+    <input type="file" id="file" accept=".wav,audio/wav" data-testid="compare-upload">
+    <div class="row">
+      <button class="secondary" id="rec">錄一段</button>
+      <span id="rec-state" class="note"></span>
+    </div>
+    <label for="ref">正確的句子（算字元錯誤率用）</label>
+    <input id="ref" value="附近有拜媽祖的廟嗎">
+    <div class="row">
+      <label class="inline">訊噪比
+        <select id="snr" data-testid="compare-snr">
+          <option value="0">0 dB（很吵）</option><option value="5" selected>5 dB</option><option value="10">10 dB</option>
+        </select>
+      </label>
+      <button class="primary" id="run" data-testid="compare-run">開始比較</button>
+    </div>
+    <p id="status" class="note"></p>
+  </section>
+
+  <section class="card hidden" id="result" data-testid="compare-result">
+    <div class="grid2">
+      <div>
+        <h3>只混噪音</h3>
+        <canvas id="wave-noisy"></canvas>
+        <img id="spec-noisy" alt="處理前頻譜圖">
+        <audio id="audio-noisy" controls></audio>
+        <p>辨識：<b id="text-noisy"></b></p>
+        <p class="cer">CER <span id="cer-noisy"></span></p>
+      </div>
+      <div>
+        <h3>經過前處理</h3>
+        <canvas id="wave-processed"></canvas>
+        <img id="spec-processed" alt="處理後頻譜圖">
+        <audio id="audio-processed" controls></audio>
+        <p>辨識：<b id="text-processed"></b></p>
+        <p class="cer">CER <span id="cer-processed"></span></p>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>輸出端：聽力補償 EQ</h2>
+    <p class="note">同一句語音合成，左邊只做響度正規化，右邊再加上聽力補償 EQ（濾掉 120 Hz 以下、2 kHz 以上提升 8 dB、3 kHz 再加 3 dB）。請長輩比較哪個比較清楚。</p>
+    <input id="eq-text" value="前面五十公尺右轉，就到新港奉天宮了">
+    <div class="row"><button class="primary" id="eq-run">產生兩段語音</button></div>
+    <div class="grid2">
+      <div><h3>EQ 前</h3><audio id="eq-before" data-testid="eq-before" controls></audio></div>
+      <div><h3>EQ 後</h3><audio id="eq-after" data-testid="eq-after" controls></audio></div>
+    </div>
+  </section>
+</main>
+<script src="/static/compare.js"></script>
+</body>
+</html>

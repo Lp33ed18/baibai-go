@@ -1,0 +1,206 @@
+"""網頁伺服器：API 與靜態網頁。介面契約見 docs/acceptance.md。"""
+import base64
+import logging
+import threading
+import time
+
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from . import audio, intent, metrics, nav, recommend, routing, stt, temples, terrain, tts
+from .config import PRESETS, STATIC
+from .transit import Transit
+
+log = logging.getLogger("baibaigo")
+app = FastAPI(title="拜拜 Go")
+app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+state = {"ready": False, "error": None, "net": None, "transit": None, "step": "啟動中"}
+
+
+def init():
+    """第一次執行會下載地形、路網、語音模型，可能要十幾分鐘。"""
+    try:
+        state["step"] = "載入地形資料"
+        ter = terrain.Terrain()
+        state["step"] = "載入步行路網"
+        state["net"] = routing.Network(ter)
+        state["step"] = "載入語音辨識模型"
+        stt.load()
+        state["step"] = "準備語音合成"
+        tts.synth("您好")
+        state["transit"] = Transit()
+        state["ready"] = True
+        state["step"] = "完成"
+        log.info("拜拜 Go 準備好了（公車資料：%s）", state["transit"].source)
+    except Exception as e:  # 讓 /api/health 顯示錯誤，而不是整個程式掛掉
+        log.exception("初始化失敗")
+        state["error"] = f"{type(e).__name__}: {e}"
+
+
+def start_init():
+    threading.Thread(target=init, daemon=True).start()
+
+
+def need_ready():
+    if not state["ready"]:
+        raise HTTPException(503, f"還在準備中：{state['step']}" + (f"（錯誤：{state['error']}）" if state["error"] else ""))
+    return state["net"]
+
+
+# ---------- 頁面 ----------
+
+@app.get("/")
+def index():
+    return FileResponse(STATIC / "index.html")
+
+
+@app.get("/compare")
+def compare_page():
+    return FileResponse(STATIC / "compare.html")
+
+
+# ---------- API ----------
+
+@app.get("/api/health")
+def health():
+    return {"ok": state["ready"], "step": state["step"], "error": state["error"],
+            "cache": {"road_network": routing.cached(), "dtm": terrain.cached()},
+            "transit_source": state["transit"].source if state["transit"] else None}
+
+
+@app.get("/api/presets")
+def presets():
+    return PRESETS
+
+
+def _voice_result(text):
+    res = intent.parse(text)
+    res["text"] = text
+    res["chips"] = intent.chips(res["intent"])
+    return res
+
+
+@app.post("/api/voice")
+async def voice(audio_file: UploadFile = File(..., alias="audio")):
+    need_ready()
+    data = await audio_file.read()
+    t0 = time.time()
+    try:
+        x, sr = audio.read_wav_bytes(data)
+    except Exception:
+        raise HTTPException(400, "錄音格式不對，需要 16-bit WAV")
+    y, info = audio.preprocess(x, sr)
+    t1 = time.time()
+    if y is None:
+        return {"status": "no_speech", "text": "", "intent": intent.parse("")["intent"], "chips": [],
+                "message": "沒有聽到聲音，請再按一次，靠近手機說話。", "timing_ms": {"preprocess": int((t1 - t0) * 1000)}}
+    text = stt.transcribe(y)
+    res = _voice_result(text)
+    res["timing_ms"] = {"preprocess": int((t1 - t0) * 1000), "stt": int((time.time() - t1) * 1000)}
+    return res
+
+
+class TextIn(BaseModel):
+    text: str
+
+
+@app.post("/api/intent")
+def parse_text(body: TextIn):
+    return _voice_result(body.text)
+
+
+class Point(BaseModel):
+    lat: float
+    lon: float
+
+
+class RecommendIn(BaseModel):
+    start: Point
+    intent: dict
+
+
+@app.post("/api/recommend")
+def do_recommend(body: RecommendIn):
+    net = need_ready()
+    return recommend.recommend(net, body.intent, body.start.lat, body.start.lon, state["transit"])
+
+
+@app.post("/api/tts")
+def do_tts(body: TextIn):
+    need_ready()
+    return Response(tts.synth(body.text), media_type="audio/wav")
+
+
+class PositionIn(BaseModel):
+    route_id: str
+    lat: float
+    lon: float
+
+
+@app.post("/api/position")
+def position(body: PositionIn):
+    net = need_ready()
+    out = nav.position(net, body.route_id, body.lat, body.lon)
+    if out is None:
+        raise HTTPException(404, "找不到這條路線，請重新推薦")
+    return out
+
+
+class TransitIn(BaseModel):
+    start: Point
+    temple_id: str
+
+
+@app.post("/api/transit")
+def transit(body: TransitIn):
+    net = need_ready()
+    t = temples.by_id(body.temple_id)
+    if t is None:
+        raise HTTPException(404, "找不到這間廟")
+    if t["local"]:
+        walk = net.route_to(body.start.lat, body.start.lon, t, 0.8)["walk_min"]
+    else:
+        walk = temples.haversine_km(body.start.lat, body.start.lon, t["lat"], t["lon"]) / (5.0 * 0.8) * 60
+    return state["transit"].plan((body.start.lat, body.start.lon), temples.public(t), walk)
+
+
+def _side(x, reference, title):
+    text = stt.transcribe(x)
+    return {"text": text, "cer": round(metrics.cer(reference, text), 4),
+            "wav_b64": base64.b64encode(audio.wav_bytes(x, audio.SR)).decode(),
+            "waveform": audio.waveform_points(x),
+            "spectrogram_png_b64": base64.b64encode(audio.spectrogram_png(x, audio.SR, title)).decode()}
+
+
+@app.post("/api/compare/input")
+async def compare_input(audio_file: UploadFile = File(..., alias="audio"), snr: float = Form(5.0),
+                        reference: str = Form("")):
+    need_ready()
+    x, sr = audio.read_wav_bytes(await audio_file.read())
+    clean = audio.resample(x, sr)
+    noisy = audio.mix_snr(clean, audio.pink_noise(len(clean), seed=int(snr) + 1), snr)
+    processed, _ = audio.preprocess(noisy, audio.SR)
+    if processed is None:
+        processed = noisy
+    return {"snr_db": snr, "reference": reference,
+            "noisy": _side(noisy, reference, f"Noisy ({snr:g} dB SNR)"),
+            "processed": _side(processed, reference, "Pre-processed")}
+
+
+@app.post("/api/compare/output")
+def compare_output(body: TextIn):
+    need_ready()
+    x, sr = tts.synth_raw(body.text)
+    before = audio.postprocess(x, sr, eq=False)
+    after = audio.postprocess(x, sr, eq=True)
+    return {"before_wav_b64": base64.b64encode(audio.wav_bytes(before, sr)).decode(),
+            "after_wav_b64": base64.b64encode(audio.wav_bytes(after, sr)).decode()}
+
+
+@app.exception_handler(Exception)
+def on_error(_, exc):
+    log.exception("API 錯誤")
+    return JSONResponse({"detail": f"程式出錯了：{exc}"}, status_code=500)
