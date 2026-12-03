@@ -142,18 +142,39 @@ def limit(y, peak=0.89):
 
 def preprocess(x, sr):
     """完整輸入前處理。回傳 (處理後 16 kHz 音訊或 None, 資訊 dict)。None 代表沒有語音。"""
-    x = resample(x, sr)
-    x = x - np.mean(x)
+    raw = resample(x, sr)
+    x = raw - np.mean(raw)
     if np.max(np.abs(x)) < 1e-4:
         return None, {"speech_s": 0.0}
     mask = vad(x)
     sec = speech_seconds(mask)
     if sec < 0.25:
         return None, {"speech_s": sec}
-    y = spectral_subtract(x)
-    # 不裁切：很吵時語音偵測的邊界不準，裁掉字比留著噪音更傷辨識
-    y = normalize(y)
-    return y, {"speech_s": sec}
+    snr = estimate_snr(x)
+    # 依估計的訊噪比決定要不要做頻譜相減：太吵時（語音和噪音差不多大聲）相減會把字一起削掉，反而更難辨識
+    denoise = snr >= MIN_SNR_FOR_SUBTRACT
+    if denoise:
+        # 不裁切：很吵時語音偵測的邊界不準，裁掉字比留著噪音更傷辨識
+        y = normalize(spectral_subtract(x))
+    else:
+        # 太吵就保持原音（音量放大會讓噪音一起變大、碰到限幅，辨識模型反而容易亂猜）
+        peak = float(np.max(np.abs(raw)))
+        y = (raw / peak * 0.99 if peak > 0.99 else raw).astype(np.float32)
+    return y, {"speech_s": sec, "snr_est_db": round(snr, 1), "denoise": denoise}
+
+
+# 估計訊噪比低於這個值就不做頻譜相減。
+# 校正：tests 的 8 句合成語音加粉紅噪音，0 dB 估出 7.4～8.5、5 dB 估出 10.7～11.8，取中間。
+MIN_SNR_FOR_SUBTRACT = 9.5
+
+
+def estimate_snr(x, nper=512, hop=128):
+    """粗估訊噪比（dB）：能量最高 30% 音框的平均 ÷ 最低 20% 音框的平均。"""
+    _, _, Z = stft(x, fs=SR, nperseg=nper, noverlap=nper - hop)
+    e = (np.abs(Z) ** 2).sum(axis=0)
+    lo = e[e <= np.percentile(e, 20)].mean()
+    hi = e[e >= np.percentile(e, 70)].mean()
+    return float(10 * np.log10((hi + 1e-12) / (lo + 1e-12)))
 
 
 # ---------- 噪音混合（比較頁與評估） ----------

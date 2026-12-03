@@ -9,15 +9,17 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import audio, intent, metrics, nav, recommend, routing, stt, temples, terrain, tts
+from . import audio, intent, metrics, nav, recommend, routing, stt, temples, terrain, tdx, trip, tts
+from .live import Live
 from .config import PRESETS, STATIC
-from .transit import Transit
+from .transit import Transit, parse_depart
 
 log = logging.getLogger("baibaigo")
 app = FastAPI(title="拜拜 Go")
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 state = {"ready": False, "error": None, "net": None, "transit": None, "step": "啟動中"}
+live = Live()
 
 
 def init():
@@ -68,7 +70,8 @@ def compare_page():
 def health():
     return {"ok": state["ready"], "step": state["step"], "error": state["error"],
             "cache": {"road_network": routing.cached(), "dtm": terrain.cached()},
-            "transit_source": state["transit"].source if state["transit"] else None}
+            "transit_source": state["transit"].source if state["transit"] else None,
+            "tdx_calls": tdx.calls[0] + live.calls}
 
 
 @app.get("/api/presets")
@@ -77,6 +80,7 @@ def presets():
 
 
 def _voice_result(text):
+    text = stt.fix_text(text)
     res = intent.parse(text)
     res["text"] = text
     res["chips"] = intent.chips(res["intent"])
@@ -120,12 +124,20 @@ class Point(BaseModel):
 class RecommendIn(BaseModel):
     start: Point
     intent: dict
+    depart_at: str | None = None
+
+
+def _depart(s):
+    try:
+        return parse_depart(s)
+    except ValueError:
+        raise HTTPException(400, "depart_at 格式要是 YYYY-MM-DDTHH:MM")
 
 
 @app.post("/api/recommend")
 def do_recommend(body: RecommendIn):
     net = need_ready()
-    return recommend.recommend(net, body.intent, body.start.lat, body.start.lon, state["transit"])
+    return recommend.recommend(net, body.intent, body.start.lat, body.start.lon, state["transit"], _depart(body.depart_at))
 
 
 @app.post("/api/tts")
@@ -138,12 +150,14 @@ class PositionIn(BaseModel):
     route_id: str
     lat: float
     lon: float
+    source: str = "sim"
+    allow_far: bool = False
 
 
 @app.post("/api/position")
 def position(body: PositionIn):
     net = need_ready()
-    out = nav.position(net, body.route_id, body.lat, body.lon)
+    out = nav.position(net, body.route_id, body.lat, body.lon, body.source, body.allow_far)
     if out is None:
         raise HTTPException(404, "找不到這條路線，請重新推薦")
     return out
@@ -152,6 +166,7 @@ def position(body: PositionIn):
 class TransitIn(BaseModel):
     start: Point
     temple_id: str
+    depart_at: str | None = None
 
 
 @app.post("/api/transit")
@@ -164,7 +179,90 @@ def transit(body: TransitIn):
         walk = net.route_to(body.start.lat, body.start.lon, t, 0.8)["walk_min"]
     else:
         walk = temples.haversine_km(body.start.lat, body.start.lon, t["lat"], t["lon"]) / (5.0 * 0.8) * 60
-    return state["transit"].plan((body.start.lat, body.start.lon), temples.public(t), walk)
+    return state["transit"].plan((body.start.lat, body.start.lon), temples.public(t), walk, _depart(body.depart_at))
+
+
+def _temple(temple_id):
+    t = temples.by_id(temple_id)
+    if t is None:
+        raise HTTPException(404, "找不到這間廟")
+    return t
+
+
+def _route_of(option):
+    r = state["transit"].find_route(option)
+    if r is None:
+        raise HTTPException(404, "時刻表裡找不到這條公車路線")
+    return r
+
+
+class BusDetailIn(BaseModel):
+    option: dict
+    start: Point
+    temple_id: str
+    depart_at: str | None = None
+
+
+@app.post("/api/bus/detail")
+def bus_detail(body: BusDetailIn):
+    net = need_ready()
+    o, t = body.option, _temple(body.temple_id)
+    route = _route_of(o)
+    i, j = o["board_index"], o["alight_index"]
+    depart = _depart(body.depart_at)
+    day = depart.weekday() if not o.get("departure_day") else (depart.weekday() + o["departure_day"]) % 7
+    board, alight = route["stops"][i], route["stops"][j]
+    to_stop = net.route_to(body.start.lat, body.start.lon,
+                           {"name": f"{board['name']}站牌", "lat": board["lat"], "lon": board["lon"]}, 0.8)
+    from_stop = net.route_to(alight["lat"], alight["lon"], t, 0.8)
+    return {"route_name": route["name"], "area": route.get("area"), "direction": route.get("direction"),
+            "stops": route["stops"], "board_index": i, "alight_index": j,
+            "timetable": state["transit"].timetable(route, i, day), "next_departure": o.get("next_departure"),
+            "walk_to_stop": to_stop["geometry"], "walk_from_stop": from_stop["geometry"],
+            "walk_to_stop_min": to_stop["walk_min"], "walk_from_stop_min": from_stop["walk_min"]}
+
+
+class LiveIn(BaseModel):
+    option: dict
+
+
+@app.post("/api/bus/live")
+def bus_live(body: LiveIn):
+    need_ready()
+    return live.status(body.option, state["transit"].find_route(body.option))
+
+
+class TripIn(BaseModel):
+    start: Point
+    temple_id: str
+    option: dict
+    speed_factor: float = 0.8
+    depart_at: str | None = None
+
+
+@app.post("/api/trip")
+def make_trip(body: TripIn):
+    net = need_ready()
+    t = _temple(body.temple_id)
+    _route_of(body.option)
+    return trip.create(net, state["transit"], (body.start.lat, body.start.lon), temples.public(t), body.option,
+                       body.speed_factor, _depart(body.depart_at))
+
+
+class TripPositionIn(BaseModel):
+    trip_id: str
+    lat: float
+    lon: float
+    source: str = "sim"
+
+
+@app.post("/api/trip/position")
+def trip_position(body: TripPositionIn):
+    net = need_ready()
+    out = trip.position(net, body.trip_id, body.lat, body.lon, body.source)
+    if out is None:
+        raise HTTPException(404, "找不到這趟行程，請重新規劃")
+    return out
 
 
 def _side(x, reference, title):

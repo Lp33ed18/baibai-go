@@ -61,9 +61,36 @@ button, .button { font: inherit; cursor: pointer; border-radius: 14px; border: 0
 .arrived { background: #e8f3ea; padding: 14px; border-radius: 12px; margin-top: 8px; text-align: center; }
 .note { color: var(--muted); font-size: 15px; margin: 6px 0 0; }
 .sim-dot { width: 26px; height: 26px; border-radius: 50%; background: #1565c0; border: 4px solid #fff; box-shadow: 0 0 0 2px #1565c0; }
+.depart { margin-top: 10px; }
+.depart select, .depart input { width: auto; }
+.here { margin: 2px 0 0; font-size: 18px; font-weight: 700; color: #1565c0; }
+.trip-phase { margin: 4px 0; font-size: 20px; font-weight: 700; color: var(--green); }
+.bus { cursor: pointer; border: 2px solid transparent; }
+.bus:hover { border-color: var(--green); }
+.bus .more { color: var(--green); font-weight: 700; }
+.bus-note { color: var(--red-dark); font-weight: 700; }
+.card-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 8px; }
+.card-actions button { font-size: 20px; padding: 8px 14px; }
+.modal { position: fixed; inset: 0; background: rgba(0, 0, 0, .45); z-index: 2000; overflow: auto; padding: 16px; }
+.modal-box { background: #fff; max-width: 760px; margin: 0 auto; border-radius: 18px; padding: 16px; }
+.modal-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.modal-head h2 { margin: 0; font-size: 26px; }
+.live { background: #e8f3ea; border-radius: 12px; padding: 10px; margin: 10px 0; font-size: 20px; font-weight: 700; }
+.live.stale { background: #fff3d6; }
+.bd-map { height: 320px; border-radius: 12px; }
+.bd-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.bd-cols h3 { margin: 10px 0 4px; font-size: 20px; }
+.bd-stops { font-size: 17px; padding-left: 1.6em; margin: 0; max-height: 300px; overflow: auto; }
+.bd-stops li.ride { font-weight: 700; }
+.bd-stops li.board, .bd-stops li.alight { color: var(--red); }
+.bd-tt { list-style: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 6px; max-height: 300px; overflow: auto; }
+.bd-tt li { background: #efe7dc; border-radius: 8px; padding: 2px 8px; font-size: 18px; }
+.bd-tt li.next { background: var(--red); color: #fff; font-weight: 700; }
+.bd-tt li.past { color: #aaa; }
+.bus-dot { width: 22px; height: 22px; border-radius: 50%; background: var(--green); border: 3px solid #fff; box-shadow: 0 0 0 2px var(--green); }
 /* 比較頁 */
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .grid2 img { width: 100%; }
 .grid2 canvas { width: 100%; height: 90px; }
 .cer { font-size: 26px; font-weight: 700; }
-@media (max-width: 600px) { .grid2 { grid-template-columns: 1fr; } .talk { width: 200px; height: 200px; } }
+@media (max-width: 600px) { .grid2, .bd-cols { grid-template-columns: 1fr; } .talk { width: 200px; height: 200px; } }

@@ -20,8 +20,9 @@ def test_station_to_qingcheng_no_detour(app, presets, road_segments):
     route = res["route"]
     assert route, "民雄慶誠宮應該有步行路線"
     straight = haversine_m(st["lat"], st["lon"], t["lat"], t["lon"])
-    assert route["length_m"] <= straight * 1.5, \
-        f"路線 {route['length_m']:.0f} 公尺，直線只有 {straight:.0f} 公尺（超過 1.5 倍，繞路了）"
+    # 真實街道從站前到慶誠宮最短約 1.7 倍直線距離，所以門檻用 1.8 倍；真的繞到後站會被下面的 95 巷檢查抓到
+    assert route["length_m"] <= straight * 1.8, \
+        f"路線 {route['length_m']:.0f} 公尺，直線只有 {straight:.0f} 公尺（超過 1.8 倍，繞路了）"
     back = [(a, b) for a, b, name in road_segments if "建國路一段95巷" in name]
     assert back, "路網裡找不到建國路一段95巷（路網資料不對？）"
     # 只在路口橫越或經過巷口不算；沿著 95 巷走超過 20 公尺才算「經過」

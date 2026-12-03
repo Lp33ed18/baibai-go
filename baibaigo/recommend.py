@@ -41,21 +41,22 @@ def _by_deity(deity, lat, lon):
     return _near(far, lat, lon)[:1]
 
 
-def recommend(net, intent, lat, lon, transit=None):
+def recommend(net, intent, lat, lon, transit=None, depart=None):
     f = float(intent.get("speed_factor") or 0.8)
     cands = candidates(intent, lat, lon)
     results = []
     local = [(t, m) for t, m in cands if t["local"]]
     if local:
-        _, dist, paths = net.shortest_from(lat, lon, f)
+        reach = net.reach_from(lat, lon, f)
         for t, match in local:
-            node, _ = net.nearest_node(t["lat"], t["lon"])
-            if node not in paths:
+            best = net.best_to(reach, t["lat"], t["lon"], f)
+            if best is None:
                 continue
-            route = net.build_route(paths[node], f, (lat, lon), (t["lat"], t["lon"]), t)
+            cost, path, head, tail = best
+            route = net.build_route(path, f, (lat, lon), (t["lat"], t["lon"]), t, head=head, tail=tail)
             results.append({"temple": T.public(t), "match": match, "cross_county": False,
                             "straight_km": round(T.haversine_km(lat, lon, t["lat"], t["lon"]), 2),
-                            "advice": None, "route": route, "transit": None, "_cost": float(dist[node])})
+                            "advice": None, "route": route, "transit": None, "_cost": float(cost)})
     for t, match in cands:
         if t["local"]:
             continue
@@ -65,29 +66,40 @@ def recommend(net, intent, lat, lon, transit=None):
                         "advice": f"這間廟在{place}，直線距離約 {km:.0f} 公里，走路太遠，建議搭車或請家人載您去。",
                         "route": None, "transit": None, "_cost": 1e9 + km})
 
-    # 排序：指定的廟排第一；有步行上限時，超過上限的往後排
+    # 要搭公車或走太久的，先查公車方案，排序才能用「實際要花的時間」
+    limit = intent.get("max_walk_min")
+    for r in results:
+        if transit is not None and r["route"] and (intent.get("want_bus") or r["route"]["walk_min"] > (limit or LONG_WALK_MIN)):
+            r["transit"] = transit.plan((lat, lon), r["temple"], r["route"]["walk_min"], depart)
+
+    # 排序：指定的廟排第一；有步行上限時，超過上限的往後排；同一類依實際要花的時間（建議搭車就算搭車時間）
     named_id = None
     if intent.get("temple_name") and cands:
         t = T.resolve_name(intent["temple_name"], lat, lon)
         named_id = t["id"] if t else None
-    limit = intent.get("max_walk_min")
-
     def key(r):
         over = bool(limit and r["route"] and r["route"]["walk_min"] > limit)
         is_named = r["temple"]["id"] == named_id
         match_rank = {"primary": 0, "secondary": 1, "nearest_primary": 2}[r["match"]]
-        return (not is_named, over, match_rank, r["_cost"])
+        return (not is_named, over, match_rank, effective_min(r), r["_cost"])
 
     results.sort(key=key)
     results = results[:3]
     for r in results:
         r.pop("_cost", None)
-        if transit is not None and r["route"] and (intent.get("want_bus") or r["route"]["walk_min"] > (limit or LONG_WALK_MIN)):
-            r["transit"] = transit.plan((lat, lon), r["temple"], r["route"]["walk_min"])
 
     return {"results": results, "speech": speech(results, intent),
             "notes": ["路網與休息點來自 OpenStreetMap，資料可能不完整（OSM 資料可能不完整），階梯只做提醒。",
                       f"地圖資料 {SOURCE_OSM}"]}
+
+
+def effective_min(r):
+    if r["route"] is None:
+        return float("inf")
+    tr = r.get("transit") or {}
+    if tr.get("recommend") == "bus" and tr.get("options"):
+        return tr["options"][0]["total_min"]
+    return r["route"]["walk_min"]
 
 
 def speech(results, intent):

@@ -6,6 +6,7 @@ from .config import ARRIVE_M, OFF_ROUTE_M
 from .routing import M_PER_DEG_LAT
 
 SHARE = "https://line.me/R/share?text="
+FAR_M = 1000  # 手機定位離路線超過這個距離，先問使用者要不要從這裡重新出發
 
 
 def share_url(temple_name):
@@ -31,7 +32,19 @@ def project(coords, cum, lat, lon):
     return best
 
 
-def position(net, route_id, lat, lon):
+def elevation_at(profile, d):
+    """海拔剖面 [[距離, 海拔], …] 在距離 d 的海拔（線性內插）。"""
+    if not profile:
+        return None
+    if d <= profile[0][0]:
+        return profile[0][1]
+    for (d0, z0), (d1, z1) in zip(profile, profile[1:]):
+        if d <= d1:
+            return z0 if d1 == d0 else z0 + (z1 - z0) * (d - d0) / (d1 - d0)
+    return profile[-1][1]
+
+
+def position(net, route_id, lat, lon, source="sim", allow_far=False):
     info = net.routes.get(route_id)
     if info is None:
         return None
@@ -39,8 +52,16 @@ def position(net, route_id, lat, lon):
     coords, cum = route["geometry"], info["cum"]
     dist, along = project(coords, cum, lat, lon)
     total = cum[-1]
+    z = elevation_at(route.get("elevation_profile"), along)
     out = {"off_route": False, "distance_to_route_m": round(dist, 1), "instruction": None,
-           "arrived": False, "share_url": None, "new_route": None, "remaining_m": round(max(0.0, total - along), 1)}
+           "arrived": False, "share_url": None, "new_route": None, "far": False,
+           "progress_m": round(along, 1), "remaining_m": round(max(0.0, total - along), 1),
+           "elevation_m": None if z is None else round(z, 1), "step_index": None}
+
+    if dist > FAR_M and source == "gps" and not allow_far:
+        out.update(off_route=True, far=True,
+                   instruction=f"手機定位離路線大約 {dist / 1000:.1f} 公里，要從這裡重新找路嗎？")
+        return out
 
     if dist > OFF_ROUTE_M:
         new = net.route_to(lat, lon, temple, info["speed_factor"])

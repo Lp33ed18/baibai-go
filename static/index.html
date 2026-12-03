@@ -18,6 +18,17 @@
     <label for="start">從哪裡出發？</label>
     <select id="start" data-testid="start-preset"></select>
     <p id="start-note" class="note"></p>
+    <div class="depart row">
+      <label class="inline">出發時間
+        <select id="depart-mode" data-testid="depart-mode">
+          <option value="now" selected>現在出發</option><option value="custom">指定時間</option>
+        </select>
+      </label>
+      <select id="depart-day" data-testid="depart-day" disabled>
+        <option value="today" selected>今天</option><option value="tomorrow">明天</option>
+      </select>
+      <input id="depart-time" data-testid="depart-time" type="time" value="08:00" disabled aria-label="出發時刻">
+    </div>
   </section>
 
   <!-- 1 待機／2 錄音中 -->
@@ -35,8 +46,8 @@
       <button data-say="我腳不好，不要走太遠">腳不好</button>
     </div>
     <form id="type-form" class="type-form">
-      <input id="type-input" placeholder="也可以打字，例如：我想去新港奉天宮" aria-label="打字輸入">
-      <button type="submit">送出</button>
+      <input id="type-input" data-testid="type-input" placeholder="也可以打字，例如：我想去新港奉天宮" aria-label="打字輸入">
+      <button type="submit" data-testid="type-submit">送出</button>
     </form>
     <div id="retry" class="retry hidden" data-testid="retry-prompt"></div>
   </section>
@@ -67,9 +78,15 @@
 
   <section class="card map-card">
     <div id="map" data-testid="map"></div>
-    <canvas id="profile" height="120" class="hidden"></canvas>
+    <canvas id="profile" height="120" class="hidden" data-testid="elevation-profile" data-progress-m="0"></canvas>
+    <p id="here-label" class="here hidden" data-testid="here-label"></p>
     <div id="nav" class="nav hidden">
-      <p class="instruction" id="instruction"></p>
+      <p id="trip-phase" class="trip-phase hidden" data-testid="trip-phase"></p>
+      <p class="instruction" id="instruction" data-testid="instruction"></p>
+      <div class="row">
+        <button class="secondary" id="replay" data-testid="replay">🔊 再聽一次</button>
+        <label class="inline"><input type="checkbox" id="auto-say" data-testid="auto-say" checked> 自動唸</label>
+      </div>
       <div class="row">
         <button class="primary" id="sim-walk" data-testid="sim-walk">模擬走路</button>
         <label class="inline">速度
@@ -77,7 +94,15 @@
             <option value="1">1 倍</option><option value="5">5 倍</option><option value="10" selected>10 倍</option>
           </select>
         </label>
-        <button class="secondary" id="gps-nav">用手機定位帶路</button>
+        <button class="secondary" id="gps-nav" data-testid="gps-nav">用手機定位帶路</button>
+      </div>
+      <p class="note">模擬走路時，在地圖上點一下，藍點會跳到那裡。</p>
+      <div id="far-confirm" class="alert hidden" data-testid="far-confirm">
+        <p id="far-text">手機定位離路線很遠，要從現在的位置重新找路嗎？</p>
+        <div class="row">
+          <button class="primary" id="far-yes" data-testid="far-yes">是，從這裡重新找路</button>
+          <button class="secondary" id="far-no" data-testid="far-no">否，維持原路線</button>
+        </div>
       </div>
       <div id="offroute" class="alert hidden" data-testid="offroute-alert">好像走錯路了，已經重新找路</div>
       <div id="arrived" class="arrived hidden" data-testid="arrived">
@@ -88,6 +113,24 @@
     <p class="note" id="map-note">地圖：© OpenStreetMap contributors。路網資料可能不完整，階梯只做提醒。</p>
   </section>
 </main>
+
+<!-- 公車詳細頁 -->
+<div id="bus-detail" class="modal hidden" data-testid="bus-detail">
+  <div class="modal-box">
+    <div class="modal-head">
+      <h2 id="bd-title">公車</h2>
+      <button class="secondary" id="bus-detail-close" data-testid="bus-detail-close">關閉</button>
+    </div>
+    <div id="bus-live" class="live" data-testid="bus-live">查詢即時動態中…</div>
+    <div id="bus-detail-map" class="bd-map" data-testid="bus-detail-map"></div>
+    <p id="bd-summary" class="note"></p>
+    <div class="bd-cols">
+      <div><h3>停靠站</h3><ol id="bd-stops" class="bd-stops"></ol></div>
+      <div><h3 id="bd-tt-title">時刻表（上車站）</h3><ul id="bd-timetable" class="bd-tt"></ul></div>
+    </div>
+    <p class="note">資料來源：交通部 TDX 運輸資料流通服務；實際班次以客運公告為準。</p>
+  </div>
+</div>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="/static/app.js"></script>

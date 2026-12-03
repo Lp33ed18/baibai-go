@@ -1,24 +1,35 @@
 """大眾運輸：找「走到站牌 → 搭公車 → 走到廟」的方案，和純步行比較。
 
 資料來源：
-- 有 .env 的 TDX 金鑰：即時查 TDX（站牌、路線停靠順序、班表）。
+- 有 .env 的 TDX 金鑰：查 TDX（站牌、路線停靠順序、一週班表），每天存一份在 cache/。
 - 沒有金鑰或設定 BAIBAI_DISABLE_TDX=1：讀 data/transit_offline.json（tools/build_transit.py 事先下載）。
+
+路線資料格式（FORMAT = 2）：
+{"format": 2, "routes": [{name, area: "City/ChiayiCounty" | "InterCity", route_uid, subroute_uid, direction,
+                          stops: [{name, uid, lat, lon}],
+                          trips: [{days: "1111100"（星期一到日）, times: [每站的 "HH:MM" 或 null]}]}]}
 """
 import json
 import logging
 import math
 import os
-from datetime import datetime
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from . import tdx
 from .config import CACHE, DATA
 
 log = logging.getLogger(__name__)
+TZ = ZoneInfo("Asia/Taipei")
+FORMAT = 2
 OFFLINE = DATA / "transit_offline.json"
 TDX_CACHE = CACHE / "transit_tdx.json"
 WALK_RADIUS_M = 700
 WALK_KMH = 3.0         # 長輩走到站牌的速度（約 0.8 × 一般步行）
 BUS_KMH = 22.0         # 鄉間公車平均速度（沒有站間時間時的估計）
+LONG_WAIT_MIN = 120    # 等車超過這麼久就不建議搭車
+AREA_NAME = {"City/ChiayiCounty": "嘉義縣公車", "InterCity": "公路客運"}
+WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 
 
 def km(a_lat, a_lon, b_lat, b_lon):
@@ -27,24 +38,40 @@ def km(a_lat, a_lon, b_lat, b_lon):
     return 12742 * math.asin(math.sqrt(h))
 
 
+def parse_depart(s):
+    """"YYYY-MM-DDTHH:MM"（台灣時間）→ datetime；沒給就是現在。"""
+    if not s:
+        return datetime.now(TZ).replace(second=0, microsecond=0)
+    return datetime.strptime(s[:16], "%Y-%m-%dT%H:%M").replace(tzinfo=TZ)
+
+
+def _valid(data):
+    return bool(data) and data.get("format") == FORMAT and all(
+        isinstance(t, dict) for r in data.get("routes", []) for t in r.get("trips", []))
+
+
 class Transit:
     def __init__(self):
         self.use_tdx = tdx.has_keys() and os.environ.get("BAIBAI_DISABLE_TDX") != "1"
-        self.offline = json.loads(OFFLINE.read_text(encoding="utf-8")) if OFFLINE.exists() else None
-        self._routes = None
-        if self.use_tdx:
-            self._routes = self._load_tdx()
+        self.offline = None
+        if OFFLINE.exists():
+            data = json.loads(OFFLINE.read_text(encoding="utf-8"))
+            if _valid(data):
+                self.offline = data
+            else:
+                log.warning("data/transit_offline.json 是舊格式（沒有一週班表），請重跑 tools/build_transit.py")
+        self._routes = self._load_tdx() if self.use_tdx else None
 
     @staticmethod
     def _load_tdx():
-        """TDX 模式：每天下載一次當地路線與今天的班次，存在 cache/ 裡（同一天重開不用再下載）。"""
-        today = datetime.now().strftime("%Y-%m-%d")
+        """TDX 模式：每天下載一次當地路線與一週班表，存在 cache/ 裡（同一天重開不用再下載）。"""
+        today = datetime.now(TZ).strftime("%Y-%m-%d")
         if TDX_CACHE.exists():
             data = json.loads(TDX_CACHE.read_text(encoding="utf-8"))
-            if data.get("fetched", "").startswith(today):
+            if _valid(data) and data.get("fetched", "").startswith(today):
                 return data
         try:
-            log.info("從 TDX 下載民雄、新港的公車路線與今天的班表…")
+            log.info("從 TDX 下載民雄、新港的公車路線與一週班表…")
             data = fetch_network()
             TDX_CACHE.parent.mkdir(parents=True, exist_ok=True)
             TDX_CACHE.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
@@ -57,18 +84,25 @@ class Transit:
     def source(self):
         return "tdx" if self._routes is not None else "offline"
 
-    # 路線資料格式：{"routes": [{name, area, direction, stops: [{name, uid, lat, lon}],
-    #                            trips: [[每站的 "HH:MM" 或 null]]}]}
+    def _data(self):
+        if self._routes is not None:
+            return self._routes
+        return self.offline or {"routes": []}
+
+    def find_route(self, option):
+        for r in self._data()["routes"]:
+            if r.get("subroute_uid") == option.get("subroute_uid") and r.get("direction") == option.get("direction"):
+                return r
+        return None
 
     # ----- 規劃 -----
-    def plan(self, start, temple, walk_only_min):
-        net = self._data()
+    def plan(self, start, temple, walk_only_min, depart=None):
+        depart = depart or parse_depart(None)
         s_lat, s_lon = start
         t_lat, t_lon = temple["lat"], temple["lon"]
-        now = datetime.now()
-        now_min = now.hour * 60 + now.minute
+        depart_min = depart.hour * 60 + depart.minute
         best_per_route = {}
-        for r in net["routes"]:
+        for r in self._data()["routes"]:
             stops = r["stops"]
             near_s = [(km(s_lat, s_lon, st["lat"], st["lon"]) * 1000, i) for i, st in enumerate(stops)]
             near_t = [(km(t_lat, t_lon, st["lat"], st["lon"]) * 1000, j) for j, st in enumerate(stops)]
@@ -76,63 +110,113 @@ class Transit:
             near_t = [x for x in near_t if x[0] <= WALK_RADIUS_M]
             if not near_s or not near_t:
                 continue
-            seg = [km(stops[k]["lat"], stops[k]["lon"], stops[k + 1]["lat"], stops[k + 1]["lon"]) for k in range(len(stops) - 1)]
-            cum = [0.0]
-            for d in seg:
-                cum.append(cum[-1] + d)
+            cum = _cum_km(stops)
             for ds, i in near_s:
                 for dt, j in near_t:
                     if j <= i:
                         continue
                     walk1, walk2 = ds / 1000 / WALK_KMH * 60, dt / 1000 / WALK_KMH * 60
-                    at_stop = now_min + walk1
-                    trip = self._next_trip(r["trips"], i, j, cum, at_stop)
+                    at_stop = depart_min + walk1
+                    trip = next_trip(r["trips"], i, j, cum, at_stop, depart.weekday())
                     if trip is None:
                         continue
                     dep, arr = trip
-                    o = {"route_name": r["name"], "board_stop": stops[i]["name"], "alight_stop": stops[j]["name"],
-                         "next_departure": _hhmm(dep), "walk_min": round(walk1 + walk2),
+                    o = {"option_id": f"{r.get('subroute_uid')}-{r.get('direction')}-{i}-{j}",
+                         "route_name": r["name"], "area": r.get("area"), "route_uid": r.get("route_uid"),
+                         "subroute_uid": r.get("subroute_uid"), "direction": r.get("direction"),
+                         "board_index": i, "alight_index": j,
+                         "board_stop": stops[i]["name"], "alight_stop": stops[j]["name"],
+                         "next_departure": _hhmm(dep), "departure_day": int(dep // (24 * 60)),
+                         "walk_to_stop_min": round(walk1), "walk_from_stop_min": round(walk2),
+                         "walk_min": round(walk1) + round(walk2),
                          "wait_min": round(dep - at_stop), "ride_min": round(arr - dep)}
                     o["total_min"] = o["walk_min"] + o["wait_min"] + o["ride_min"]
                     k = r["name"]
                     if k not in best_per_route or o["total_min"] < best_per_route[k]["total_min"]:
                         best_per_route[k] = o
         options = sorted(best_per_route.values(), key=lambda o: o["total_min"])[:3]
-        recommend = "walk"
-        if options and options[0]["total_min"] < walk_only_min and options[0]["wait_min"] <= 40:
+        recommend, note = "walk", None
+        if options and all(o["wait_min"] > LONG_WAIT_MIN for o in options):
+            first = min(options, key=lambda o: o["wait_min"])
+            if first["departure_day"] > 0:
+                note = f"今天的末班車已經過了，最早要等到明天 {first['next_departure']}，建議走路或請家人載。"
+            else:
+                note = f"下一班要等到 {first['next_departure']}，要等很久，建議走路或請家人載。"
+        elif options and options[0]["total_min"] < walk_only_min and options[0]["wait_min"] <= 40:
             recommend = "bus"
         return {"source": self.source, "walk_only_min": round(walk_only_min, 1), "options": options,
-                "recommend": recommend}
+                "recommend": recommend, "note": note, "depart_at": depart.strftime("%Y-%m-%dT%H:%M")}
 
-    @staticmethod
-    def _next_trip(trips, i, j, cum, at_stop):
-        """回傳最早一班在 at_stop 之後到上車站的 (上車時刻, 下車時刻)，單位：分鐘（可跨到明天）。"""
-        best = None
-        for day in (0, 1):
-            for times in trips:
-                if times[i] and times[j]:
-                    dep, arr = _min(times[i]), _min(times[j])
-                else:  # 班表只有部分站的時刻：用最近的已知時刻加上距離估算
-                    known = [(k, _min(t)) for k, t in enumerate(times) if t]
-                    if not known:
-                        continue
-                    k0, t0 = min(known, key=lambda kt: abs(kt[0] - i))
-                    dep = t0 + (cum[i] - cum[k0]) / BUS_KMH * 60
-                    arr = dep + (cum[j] - cum[i]) / BUS_KMH * 60
-                dep += day * 24 * 60
-                arr += day * 24 * 60
-                if arr < dep or dep < at_stop:
-                    continue
-                if best is None or dep < best[0]:
-                    best = (dep, arr)
-            if best:
-                return best
+    # ----- 詳細頁用 -----
+    def timetable(self, route, i, weekday):
+        """這一天在第 i 站的所有發車時刻（班表沒寫這站的班次用估計值補上），由早到晚、不重複。"""
+        cum = _cum_km(route["stops"])
+        out = set()
+        for trip in route["trips"]:
+            if trip["days"][weekday] != "1":
+                continue
+            t = _time_at(trip["times"], i, cum)
+            if t is not None and 0 <= t < 24 * 60:
+                out.add(_hhmm(t))
+        return sorted(out)
+
+    def times_of(self, route, option, depart):
+        """依推薦的上車時刻，回傳 (上車, 下車) 的 datetime。"""
+        i, j = option["board_index"], option["alight_index"]
+        day = depart.replace(hour=0, minute=0) + timedelta(days=option.get("departure_day", 0))
+        dep = _min(option["next_departure"])
+        cum = _cum_km(route["stops"])
+        ride = None
+        for trip in route["trips"]:
+            a = _time_at(trip["times"], i, cum)
+            if a is not None and _hhmm(a) == option["next_departure"]:
+                b = _time_at(trip["times"], j, cum)
+                if b is not None and b >= a:
+                    ride = b - a
+                    break
+        if ride is None:
+            ride = (cum[j] - cum[i]) / BUS_KMH * 60
+        return day + timedelta(minutes=dep), day + timedelta(minutes=dep + ride)
+
+
+def _cum_km(stops):
+    cum = [0.0]
+    for a, b in zip(stops, stops[1:]):
+        cum.append(cum[-1] + km(a["lat"], a["lon"], b["lat"], b["lon"]))
+    return cum
+
+
+def _time_at(times, i, cum):
+    """第 i 站的時刻（分鐘）；班表沒寫就用最近的已知時刻加上距離估算。"""
+    if times[i]:
+        return _min(times[i])
+    known = [(k, _min(t)) for k, t in enumerate(times) if t]
+    if not known:
         return None
+    k0, t0 = min(known, key=lambda kt: abs(kt[0] - i))
+    return t0 + (cum[i] - cum[k0]) / BUS_KMH * 60
 
-    def _data(self):
-        if self._routes is not None:
-            return self._routes
-        return self.offline or {"routes": []}
+
+def next_trip(trips, i, j, cum, at_stop, weekday):
+    """出發當天（weekday）at_stop 之後最早一班到上車站的 (上車時刻, 下車時刻)，單位：分鐘（明天的加 1440）。"""
+    for day in (0, 1, 2):
+        wd = (weekday + day) % 7
+        best = None
+        for trip in trips:
+            if trip["days"][wd] != "1":
+                continue
+            dep, arr = _time_at(trip["times"], i, cum), _time_at(trip["times"], j, cum)
+            if dep is None or arr is None or arr < dep:
+                continue
+            dep += day * 24 * 60
+            arr += day * 24 * 60
+            if dep < at_stop:
+                continue
+            if best is None or dep < best[0]:
+                best = (dep, arr)
+        if best:
+            return best
+    return None
 
 
 # ---------- 從 TDX 下載當地路線 ----------
@@ -147,11 +231,16 @@ def _area_filter():
             f" and s/StopPosition/PositionLon gt {BBOX['west']} and s/StopPosition/PositionLon lt {BBOX['east']})")
 
 
+def _days(service_day):
+    if not service_day:
+        return "1111111"
+    return "".join("1" if service_day.get(d) else "0" for d in WEEKDAYS)
+
+
 def fetch_network():
-    """服務範圍內有停靠站的路線（嘉義縣市區公車＋公路客運）→ 停靠順序與今天的班次（每站時刻）。"""
-    weekday = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"][datetime.now().weekday()]
+    """服務範圍內有停靠站的路線（嘉義縣市區公車＋公路客運）→ 停靠順序與一週班次（每站時刻、行駛星期）。"""
     routes = []
-    for area, path in (("嘉義縣公車", "City/ChiayiCounty"), ("公路客運", "InterCity")):
+    for path in ("City/ChiayiCounty", "InterCity"):
         sor = tdx.get(f"/basic/v2/Bus/StopOfRoute/{path}", **{"$filter": _area_filter()})
         uids = sorted({x["RouteUID"] for x in sor})
         sched = {}
@@ -166,26 +255,28 @@ def fetch_network():
             if key in seen:
                 continue
             seen.add(key)
+            raw = x.get("Stops", [])
             stops = [{"name": _name(st.get("StopName")), "uid": st.get("StopUID"),
                       "lat": st["StopPosition"]["PositionLat"], "lon": st["StopPosition"]["PositionLon"]}
-                     for st in x.get("Stops", [])]
+                     for st in raw]
             if len(stops) < 2:
                 continue
-            index = {st["uid"]: i for i, st in enumerate(stops)}
-            trips = []
+            by_seq = {st.get("StopSequence"): i for i, st in enumerate(raw) if st.get("StopSequence") is not None}
+            merged = {}  # 同樣的每站時刻只留一筆，行駛星期合併
             sc = sched.get(key) or {}
             for tt in sc.get("Timetables", []) or []:
-                sd = tt.get("ServiceDay") or {}
-                if sd and not sd.get(weekday, 0):
-                    continue
                 times = [None] * len(stops)
+                last = -1
                 for t in tt.get("StopTimes", []) or []:
-                    i = index.get(t.get("StopUID"))
+                    i = by_seq.get(t.get("StopSequence"))
+                    if i is None:  # 沒有站序就用站牌代碼，從上一站之後找（環狀路線同一站會出現兩次）
+                        i = next((k for k in range(last + 1, len(stops)) if stops[k]["uid"] == t.get("StopUID")), None)
                     v = t.get("DepartureTime") or t.get("ArrivalTime")
                     if i is not None and v:
                         times[i] = v[:5]
+                        last = i
                 if any(times):
-                    trips.append(times)
+                    _merge(merged, times, _days(tt.get("ServiceDay")))
             for f in sc.get("Frequencys", []) or []:  # 固定班距的路線：展開成起站發車時間
                 a, b, step = f.get("StartTime"), f.get("EndTime"), f.get("MinHeadwayMins") or 30
                 if a and b:
@@ -193,12 +284,22 @@ def fetch_network():
                     while t <= end:
                         times = [None] * len(stops)
                         times[0] = _hhmm(t)
-                        trips.append(times)
+                        _merge(merged, times, _days(f.get("ServiceDay")))
                         t += step
-            routes.append({"name": _name(x.get("SubRouteName")) or _name(x.get("RouteName")), "area": area,
-                           "direction": x.get("Direction"), "stops": stops, "trips": trips})
-    return {"routes": routes, "source": "交通部 TDX 運輸資料流通服務", "weekday": weekday,
-            "fetched": datetime.now().isoformat(timespec="minutes")}
+            trips = [{"days": d, "times": list(tm)} for tm, d in merged.items()]
+            trips.sort(key=lambda tr: min(_min(t) for t in tr["times"] if t))
+            routes.append({"name": _name(x.get("SubRouteName")) or _name(x.get("RouteName")), "area": path,
+                           "area_name": AREA_NAME[path], "route_uid": x.get("RouteUID"),
+                           "subroute_uid": x.get("SubRouteUID"), "direction": x.get("Direction"),
+                           "stops": stops, "trips": trips})
+    return {"format": FORMAT, "routes": routes, "source": "交通部 TDX 運輸資料流通服務",
+            "fetched": datetime.now(TZ).isoformat(timespec="minutes")}
+
+
+def _merge(merged, times, days):
+    k = tuple(times)
+    old = merged.get(k, "0000000")
+    merged[k] = "".join("1" if a == "1" or b == "1" else "0" for a, b in zip(old, days))
 
 
 def _min(hhmm):

@@ -30,15 +30,26 @@ _last = [0.0]
 MIN_GAP_S = 0.6  # 免費會員有每秒呼叫次數上限，兩次呼叫之間至少隔一下
 
 
-def get(path, **params):
+calls = [0]  # 呼叫上游的次數（/api/health 的 tdx_calls）
+
+
+class RateLimited(Exception):
+    """上游回 429（超過呼叫上限）。"""
+
+
+def get(path, _wait=True, **params):
+    """_wait=False：遇到 429 直接丟 RateLimited，不等（即時動態用，不能讓使用者等一分鐘）。"""
     params.setdefault("$format", "JSON")
     for attempt in range(10):
         wait = _last[0] + MIN_GAP_S - time.time()
         if wait > 0:
             time.sleep(wait)
         _last[0] = time.time()
+        calls[0] += 1
         r = requests.get(BASE + path, params=params, timeout=60,
                          headers={"Authorization": f"Bearer {_auth()}", "Accept-Encoding": "gzip"})
+        if r.status_code == 429 and not _wait:
+            raise RateLimited(path)
         if r.status_code == 429:  # 超過呼叫上限（班表 API 每分鐘 5 次）：等到額度重置再試
             reset = r.headers.get("RateLimit-Reset") or r.headers.get("Retry-After") or "15"
             time.sleep(min(65.0, float(reset) + 1))

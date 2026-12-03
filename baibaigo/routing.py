@@ -127,7 +127,100 @@ class Network:
         rx, ry = _xy([p["lat"] for p in self.rest], [p["lon"] for p in self.rest], self.lat0)
         self._rest_xy = np.column_stack([rx, ry]) if len(self.rest) else np.zeros((0, 2))
         self._prepare_edges()
+        self._prepare_segments()
         self.routes = {}
+
+    # ----- 起點接到最近的路段（不是最近的路口） -----
+    def _prepare_segments(self):
+        """把每條路拆成小線段（平面座標），找最近路段時一次算完。雙向的路只取一個方向。"""
+        G = self.G
+        ax, ay, bx, by, owner, seg_i = [], [], [], [], [], []
+        self._seg_edges = []
+        seen = set()
+        for u, v, k, d in G.edges(keys=True, data=True):
+            if u == v or (v, u) in seen:
+                continue
+            seen.add((u, v))
+            coords = self._edge_coords(u, v, d)
+            x, y = _xy([c[0] for c in coords], [c[1] for c in coords], self.lat0)
+            e = len(self._seg_edges)
+            self._seg_edges.append((u, v, k, coords))
+            for i in range(len(coords) - 1):
+                ax.append(x[i]); ay.append(y[i]); bx.append(x[i + 1]); by.append(y[i + 1])
+                owner.append(e); seg_i.append(i)
+        self._sa = np.array([ax, ay]).T
+        self._sb = np.array([bx, by]).T
+        self._sowner = np.array(owner)
+        self._sidx = np.array(seg_i)
+
+    def snap(self, lat, lon):
+        """回傳最近路段上的投影點與兩端節點：{point, dist_m, ends: [(node, 從投影點走到該節點的座標, 比例)]}。"""
+        px, py = _xy(lat, lon, self.lat0)
+        d = self._sb - self._sa
+        L2 = (d ** 2).sum(axis=1)
+        t = np.where(L2 > 0, ((px - self._sa[:, 0]) * d[:, 0] + (py - self._sa[:, 1]) * d[:, 1]) / np.where(L2 > 0, L2, 1), 0)
+        t = np.clip(t, 0, 1)
+        qx, qy = self._sa[:, 0] + t * d[:, 0], self._sa[:, 1] + t * d[:, 1]
+        dist2 = (qx - px) ** 2 + (qy - py) ** 2
+        j = int(np.argmin(dist2))
+        u, v, k, coords = self._seg_edges[self._sowner[j]]
+        i, tj = int(self._sidx[j]), float(t[j])
+        a, b = coords[i], coords[i + 1]
+        p = (a[0] + (b[0] - a[0]) * tj, a[1] + (b[1] - a[1]) * tj)
+        to_u = [p] + list(reversed(coords[: i + 1]))
+        to_v = [p] + list(coords[i + 1:])
+        total = sum(dist_m(x, y) for x, y in zip(coords, coords[1:])) or 1.0
+        frac_u = sum(dist_m(x, y) for x, y in zip(to_u, to_u[1:])) / total
+        return {"point": p, "dist_m": float(math.sqrt(dist2[j])), "edge": (u, v, k),
+                "ends": [(u, to_u, frac_u), (v, to_v, 1.0 - frac_u)]}
+
+    def _head(self, snap, end, f):
+        """從投影點走到路段一端的那一小段：座標與成本、統計（依比例分攤整條路段）。"""
+        u, v, k = snap["edge"]
+        node, coords, frac = snap["ends"][end]
+        G = self.G
+        d = G[u][v][k] if node == v or not G.has_edge(v, u) else min(G[v][u].values(), key=lambda x: self._weight(x, f))
+        return {"node": node, "coords": coords, "cost": self._weight(d, f) * frac,
+                "t1": d["t1"] * frac, "steep": d["steep_m"] * frac, "climb": d["climb_m"] * frac,
+                "descent": d["descent_m"] * frac, "stairs": d["stairs"]}
+
+    def _tail(self, snap, end, f):
+        """從路段一端的節點走到目的地投影點的那一小段（head 的反方向）。"""
+        u, v, k = snap["edge"]
+        node, coords, frac = snap["ends"][end]
+        G = self.G
+        # 從 node 走向投影點：node 是 u 就是 u→v 方向，node 是 v 就是 v→u 方向
+        d = G[u][v][k] if node == u or not G.has_edge(v, u) else min(G[v][u].values(), key=lambda x: self._weight(x, f))
+        return {"node": node, "coords": list(reversed(coords)), "cost": self._weight(d, f) * frac,
+                "t1": d["t1"] * frac, "steep": d["steep_m"] * frac, "climb": d["climb_m"] * frac,
+                "descent": d["descent_m"] * frac, "stairs": d["stairs"]}
+
+    def best_to(self, reach, lat, lon, f):
+        """目的地也接到最近的路段：回傳 (成本, 節點路徑, head, tail) 或 None。"""
+        s = self.snap(lat, lon)
+        best = None
+        for end in (0, 1):
+            tl = self._tail(s, end, f)
+            if tl["node"] not in reach:
+                continue
+            c, path, head = reach[tl["node"]]
+            if best is None or c + tl["cost"] < best[0]:
+                best = (c + tl["cost"], path, head, tl)
+        return best
+
+    def reach_from(self, lat, lon, f):
+        """從起點出發到所有節點的最低成本：{node: (成本, 節點路徑, head)}。"""
+        s = self.snap(lat, lon)
+        best = {}
+        key = self._weight_key(f)
+        for end in (0, 1):
+            h = self._head(s, end, f)
+            dist, paths = nx.single_source_dijkstra(self.G, h["node"], weight=key)
+            for n, c in dist.items():
+                c += h["cost"]
+                if n not in best or c < best[n][0]:
+                    best[n] = (c, paths[n], h)
+        return best
 
     # ----- 預先算每條邊的坡度、時間、陡下坡長度 -----
     def _edge_coords(self, u, v, data):
@@ -209,12 +302,18 @@ class Network:
     def _best_edge(self, u, v, f):
         return min(self.G[u][v].values(), key=lambda d: self._weight(d, f))
 
-    def build_route(self, path, speed_factor, start, dest, temple):
-        """把節點路徑組成前端要的路線資料，並登記 route_id 供導航用。"""
+    def build_route(self, path, speed_factor, start, dest, temple, head=None, tail=None):
+        """把節點路徑組成前端要的路線資料，並登記 route_id 供導航用。
+
+        head：起點接到最近路段後、走到第一個節點的那一小段（reach_from 給的），座標第 2 點就是投影點。
+        """
         G = self.G
         coords = [start]
         t1 = steep = climb = descent = 0.0
         stairs = False
+        if head:
+            coords.extend(head["coords"])
+            t1, steep, climb, descent, stairs = head["t1"], head["steep"], head["climb"], head["descent"], head["stairs"]
         for u, v in zip(path, path[1:]):
             d = self._best_edge(u, v, speed_factor)
             ec = self._edge_coords(u, v, d)
@@ -224,11 +323,19 @@ class Network:
             climb += d["climb_m"]
             descent += d["descent_m"]
             stairs |= d["stairs"]
-        if len(path) == 1:
+        if len(path) == 1 and not head:
             coords.append((G.nodes[path[0]]["y"], G.nodes[path[0]]["x"]))
+        if tail:
+            coords.extend(tail["coords"])
+            t1 += tail["t1"]
+            steep += tail["steep"]
+            climb += tail["climb"]
+            descent += tail["descent"]
+            stairs |= tail["stairs"]
         # 起點、終點接到路網的那一小段（直線）也算進步行時間
         coords.append(dest)
-        coords = [c for i, c in enumerate(coords) if i == 0 or dist_m(c, coords[i - 1]) > 0.5]
+        # 去掉重複點（第 2 點是投影點，一定保留）
+        coords = [c for i, c in enumerate(coords) if i <= 1 or dist_m(c, coords[i - 1]) > 0.5]
         if len(coords) < 2:
             coords = [start, dest]
         first_link = dist_m(start, coords[1]) if len(coords) > 1 else 0
@@ -283,11 +390,12 @@ class Network:
         return out[:20]
 
     def route_to(self, lat, lon, temple, speed_factor):
-        """單一目的地（重新規劃用）。"""
-        src, _ = self.nearest_node(lat, lon)
-        dst, _ = self.nearest_node(temple["lat"], temple["lon"])
-        path = nx.dijkstra_path(self.G, src, dst, weight=self._weight_key(speed_factor))
-        return self.build_route(path, speed_factor, (lat, lon), (temple["lat"], temple["lon"]), temple)
+        """單一目的地（重新規劃、走到站牌用）。temple 只需要 name、lat、lon。"""
+        best = self.best_to(self.reach_from(lat, lon, speed_factor), temple["lat"], temple["lon"], speed_factor)
+        if best is None:
+            raise ValueError("找不到路")
+        _, path, head, tail = best
+        return self.build_route(path, speed_factor, (lat, lon), (temple["lat"], temple["lon"]), temple, head=head, tail=tail)
 
 
 def cumulative(coords):
