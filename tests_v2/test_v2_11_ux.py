@@ -401,6 +401,9 @@ def test_record_stops_voice(app):
         page.get_by_test_id("elder-talk").click()
         finish_recording(page, "elder-talk", 4000)   # 第 12 區改操作：講完要自己按一下結束
         page.get_by_test_id("elder-yes").wait_for(state="visible", timeout=60000)
+        # 第 13 區改操作：確認時大按鈕藏起來，要先按「不對」大按鈕才會回來（回來時會唸「請再按一次大按鈕…」）
+        page.get_by_test_id("elder-no").click()
+        page.get_by_test_id("elder-talk").wait_for(state="visible", timeout=5000)
         wait_speaking(page)
         page.get_by_test_id("elder-talk").click()
         assert stopped_within(page, 300), "開始錄音時語音還在播"

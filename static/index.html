@@ -9,6 +9,7 @@
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
+<div id="dev-banner" class="dev-banner hidden" data-testid="dev-banner">🛠 開發者版本：會存錄音（不要分享給別人用）</div>
 <header class="top">
   <h1>拜拜 Go</h1>
   <a class="small-link" href="/compare">處理前後比較</a>
@@ -51,8 +52,12 @@
     <button id="elder-talk" class="talk" data-testid="elder-talk">按一下說話</button>
     <p id="elder-say" class="elder-say" data-testid="elder-say">請按大按鈕，說要去拜哪裡、什麼時候出發。<br>例如：「我想去拜媽祖，明天早上七點出發」</p>
     <div id="elder-answer" class="row elder-answer hidden">
-      <button class="primary" id="elder-yes" data-testid="elder-yes">對 ✔</button>
-      <button class="secondary" id="elder-no" data-testid="elder-no">不對 ✘</button>
+      <button class="primary" id="elder-yes" data-testid="elder-yes">✅ 對</button>
+      <button class="secondary" id="elder-no" data-testid="elder-no">❌ 不對</button>
+      <div class="elder-pair">
+        <button class="secondary" id="elder-prev" data-testid="elder-prev">⬅️ 上一間</button>
+        <button class="secondary" id="elder-switch" data-testid="elder-switch">🔄 換一間</button>
+      </div>
     </div>
     <div id="elder-go-box" class="hidden">
       <button class="primary big-go" id="elder-go" data-testid="elder-go">開始帶路</button>
@@ -124,6 +129,12 @@
     <div id="map" data-testid="map"></div>
     <canvas id="profile" height="120" class="hidden" data-testid="elevation-profile" data-progress-m="0"></canvas>
     <p id="here-label" class="here hidden" data-testid="here-label"></p>
+    <!-- 服務範圍外的廟：沒有走路路線，告訴使用者怎麼辦 -->
+    <div id="far-box" class="far-box hidden" data-testid="far-box" data-pages="route">
+      <p id="far-text" class="far-text"></p>
+      <p id="far-addr" class="note"></p>
+      <a id="gmaps-link" class="gmaps" data-testid="gmaps-link" target="_blank" rel="noopener noreferrer">🗺️ 用 Google 地圖查怎麼去</a>
+    </div>
     <div id="nav" class="nav hidden">
       <div id="choose" class="choose">
         <p class="choose-q">要怎麼去？</p>

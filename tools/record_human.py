@@ -37,6 +37,13 @@ def clip_path(sid):
 
 def write_index():
     done = [s for s in sentences() if clip_path(s["id"]).exists()]
+    index = OUT / "sentences.json"
+    if index.exists():   # tools/review_dev.py 從開發者錄音加進來的要保留
+        try:
+            done += [s for s in json.loads(index.read_text(encoding="utf-8"))
+                     if s.get("source") == "dev" and clip_path(s["id"]).exists()]
+        except ValueError:
+            pass
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / "sentences.json").write_text(json.dumps(done, ensure_ascii=False, indent=1), encoding="utf-8")
     return len(done)

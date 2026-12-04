@@ -14,5 +14,6 @@ __pycache__/
 .venv/
 cache/
 data/human/
+data/dev_recordings/
 tests/fixtures/generated/
 .pytest_cache/

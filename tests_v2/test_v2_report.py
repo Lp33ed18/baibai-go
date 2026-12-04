@@ -43,7 +43,12 @@ def intent_errors(it, e):
     return errs
 
 
+GROUPS = ["國語（安靜、穩定雜訊）", "國語（電風扇）", "台語", "開發者錄音"]
+
+
 def group_of(s):
+    if s.get("source") == "dev":   # tools/review_dev.py 從開發者版本的錄音加進來的
+        return "開發者錄音"
     if s.get("lang") == "nan":
         return "台語"
     n = int(s["id"][1:]) if s["id"][1:].isdigit() else 0
@@ -76,7 +81,7 @@ def test_human_report(app):
         w.writeheader()
         w.writerows(rows)
     groups = []
-    for name in ["國語（安靜、穩定雜訊）", "國語（電風扇）", "台語"]:
+    for name in GROUPS:
         sub = [r for r in rows if r["group"] == name]
         if sub:
             groups.append({"name": name, "n": len(sub), "cer": sum(r["cer"] for r in sub) / len(sub),

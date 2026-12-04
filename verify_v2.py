@@ -32,19 +32,27 @@ AREAS = [
     ("test_v2_10_elder", "10 長輩說話模式與推薦出發時間"),
     ("test_v2_11_ux", "11 操作改善（推薦時間、改出發地點、走路／搭車選擇、切語音、分頁圖示）"),
     ("test_v2_12_ask", "12 自己按結束錄音、沒說去哪先問"),
+    ("test_v2_13_slots", "13 長輩模式地點時間分開記、確認只留按鈕"),
+    ("test_v2_14_dev", "14 開發者版本（存錄音、整理工具）"),
+    ("test_v2_15_names", "15 只講廟名的一部分也找得到"),
+    ("test_v2_16_sound", "16 廟名聽成同音字也找得到（拼音比對）"),
+    ("test_v2_17_bus_advice", "17 走路還是搭公車的建議（幾點出門、太遠請家人載）"),
+    ("test_v2_18_far", "18 服務範圍外的廟（請家人載、Google 地圖）"),
+    ("test_v2_19_prev", "19 長輩模式回上一間"),
+    ("test_v2_20_family", "20 走路太遠又沒有公車（請家人載、Google 地圖）"),
     ("test_v2_report", "真人錄音報告（不算通過或失敗）"),
 ]
 
 # 每一區最少要跑到的測試數，避免測試被刪掉或改名後「零項失敗」就印 OK
 _NORMAL = {"test_v2_1_route": 4, "test_v2_2_gps": 3, "test_v2_3_refresh": 2, "test_v2_4_simclick": 2,
            "test_v2_5_voice_profile": 4, "test_v2_6_depart": 5, "test_v2_7_busdetail": 6, "test_v2_8_trip": 6,
-           "test_v2_9_audio": 3, "test_v2_10_elder": 8, "test_v2_11_ux": 18, "test_v2_12_ask": 10,
+           "test_v2_9_audio": 3, "test_v2_10_elder": 8, "test_v2_11_ux": 18, "test_v2_12_ask": 10, "test_v2_13_slots": 7, "test_v2_14_dev": 10, "test_v2_15_names": 6, "test_v2_16_sound": 10, "test_v2_17_bus_advice": 8, "test_v2_18_far": 3, "test_v2_19_prev": 2, "test_v2_20_family": 3,
            "test_v2_report": 1}
 MIN_TESTS = {
     "normal": _NORMAL,
     "quick": dict(_NORMAL, test_v2_2_gps=2, test_v2_3_refresh=0, test_v2_4_simclick=0, test_v2_5_voice_profile=1,
                   test_v2_6_depart=4, test_v2_7_busdetail=5, test_v2_8_trip=5, test_v2_9_audio=1,
-                  test_v2_10_elder=5, test_v2_11_ux=10, test_v2_12_ask=2),
+                  test_v2_10_elder=5, test_v2_11_ux=10, test_v2_12_ask=2, test_v2_13_slots=0, test_v2_14_dev=8, test_v2_15_names=4, test_v2_16_sound=10, test_v2_17_bus_advice=6, test_v2_18_far=1, test_v2_19_prev=0, test_v2_20_family=0),
     "subset": {k: 0 for k in _NORMAL},
 }
 

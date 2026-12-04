@@ -143,3 +143,18 @@ body.elder-mode .instruction { font-size: 32px; }
               border: 3px solid transparent; color: var(--ink); }
 .choose-btn[data-recommended="1"] { background: #e8f3ea; border-color: var(--green); }
 .choose-btn.picked { border-color: var(--ink); box-shadow: 0 0 0 3px var(--gold); }
+/* 第 13 區：長輩確認只留大按鈕（三個按鈕直排，好按） */
+.elder-answer { flex-direction: column; align-items: stretch; max-width: 420px; margin: 14px auto 0; }
+.elder-answer button { width: 100%; }
+/* 第 14 區：開發者版本橫幅 */
+.dev-banner { background: #ffb300; color: #3e2723; font-weight: 700; text-align: center; padding: 6px 10px; }
+/* 第 18 區：服務範圍外的廟 */
+.far-box { margin-top: 12px; padding: 14px; border-radius: 12px; background: #fff3e0; }
+.family-box { margin-top: 10px; padding: 12px 14px; border-radius: 12px; background: #fff3e0; }
+.family-box .far-text { font-size: 19px; }
+.far-text { font-size: 22px; font-weight: 700; margin: 0 0 6px; }
+.gmaps { display: inline-block; margin-top: 8px; padding: 14px 22px; border-radius: 12px; background: #1a73e8; color: #fff;
+  font-size: 22px; font-weight: 700; text-decoration: none; }
+/* 第 19 區：上一間、換一間同一排 */
+.elder-pair { display: flex; gap: 10px; }
+.elder-pair button { flex: 1; }

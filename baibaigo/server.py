@@ -1,10 +1,14 @@
 """網頁伺服器：API 與靜態網頁。介面契約見 docs/acceptance.md。"""
 import base64
+import json
 import logging
+import os
+import secrets
 import re
 import threading
 import time
 from datetime import datetime
+from pathlib import Path
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
@@ -13,12 +17,19 @@ from pydantic import BaseModel
 
 from . import audio, intent, metrics, nav, recommend, routing, stt, temples, terrain, tdx, trip, tts, when
 from .live import Live
-from .config import PRESETS, STATIC
+from .config import DATA, PRESETS, STATIC
 from .transit import TZ, Transit, parse_depart
 
 log = logging.getLogger("baibaigo")
 app = FastAPI(title="拜拜 Go")
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+# 開發者版本（python app.py --dev）：每次 /api/voice 的錄音存到 data/dev_recordings/，之後用 tools/review_dev.py 整理。
+# 上架版（一般 python app.py）不存任何錄音。
+DEV = os.environ.get("BAIBAI_DEV") == "1"
+DEV_DIR = Path(os.environ.get("BAIBAI_DEV_DIR") or (DATA / "dev_recordings"))
+DEV_ID = re.compile(r"^\d{8}-\d{6}-[0-9a-z]{4}$")
+DEV_LABELS = ("yes", "no", "next")
 
 state = {"ready": False, "error": None, "net": None, "transit": None, "step": "啟動中"}
 live = Live()
@@ -82,7 +93,7 @@ def health():
     return {"ok": state["ready"], "step": state["step"], "error": state["error"],
             "cache": {"road_network": routing.cached(), "dtm": terrain.cached()},
             "transit_source": state["transit"].source if state["transit"] else None,
-            "tdx_calls": tdx.calls[0] + live.calls}
+            "tdx_calls": tdx.calls[0] + live.calls, "dev": DEV}
 
 
 @app.get("/api/categories")
@@ -118,10 +129,30 @@ def _voice_result(text):
     return res
 
 
+def _dev_save(data, mode, step, res):
+    """開發者版本：存收到的錄音原檔和這次的辨識結果，回傳 id。"""
+    DEV_DIR.mkdir(parents=True, exist_ok=True)
+    now = datetime.now(TZ)
+    rid = now.strftime("%Y%m%d-%H%M%S-") + secrets.token_hex(2)
+    (DEV_DIR / f"{rid}.wav").write_bytes(data)
+    meta = {"id": rid, "time": now.isoformat(timespec="seconds"), "mode": mode[:10] or None, "step": step[:10] or None,
+            "text": res.get("text", ""), "status": res.get("status"), "intent": res.get("intent"),
+            "answer": res.get("answer"), "label": None}
+    (DEV_DIR / f"{rid}.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
+    return rid
+
+
 @app.post("/api/voice")
-async def voice(audio_file: UploadFile = File(..., alias="audio")):
+async def voice(audio_file: UploadFile = File(..., alias="audio"), mode: str = Form(""), step: str = Form("")):
     need_ready()
     data = await audio_file.read()
+    res = await _voice(data)
+    if DEV:
+        res["dev_id"] = _dev_save(data, mode, step, res)
+    return res
+
+
+async def _voice(data):
     t0 = time.time()
     try:
         x, sr = audio.read_wav_bytes(data)
@@ -136,6 +167,29 @@ async def voice(audio_file: UploadFile = File(..., alias="audio")):
     res = _voice_result(text)
     res["timing_ms"] = {"preprocess": int((t1 - t0) * 1000), "stt": int((time.time() - t1) * 1000)}
     return res
+
+
+class LabelIn(BaseModel):
+    id: str
+    label: str
+
+
+@app.post("/api/dev/label")
+def dev_label(body: LabelIn):
+    """開發者版本：記下這筆錄音之後使用者按了對（yes）、不對（no）還是換一間（next）。"""
+    if not DEV:
+        raise HTTPException(404, "只有開發者版本（python app.py --dev）才有")
+    if body.label not in DEV_LABELS:
+        raise HTTPException(400, "label 要是 yes、no 或 next")
+    if not DEV_ID.fullmatch(body.id):
+        raise HTTPException(400, "錄音 id 格式不對")
+    path = DEV_DIR / f"{body.id}.json"
+    if not path.exists():
+        raise HTTPException(404, "找不到這筆錄音")
+    meta = json.loads(path.read_text(encoding="utf-8"))
+    meta["label"] = body.label
+    path.write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
+    return {"ok": True}
 
 
 class TextIn(BaseModel):

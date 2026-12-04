@@ -11,6 +11,8 @@ matplotlib==3.11.2
 # 語音辨識與繁體轉換
 faster-whisper==1.2.1
 opencc-python-reimplemented==0.1.7
+# 廟名用拼音比對（辨識成同音字也找得到）
+pypinyin==0.55.0
 # 路網與地形
 osmnx==2.2.0
 networkx==3.7

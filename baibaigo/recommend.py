@@ -63,7 +63,8 @@ def recommend(net, intent, lat, lon, transit=None, depart=None, top=3, suggest_d
         km = T.haversine_km(lat, lon, t["lat"], t["lon"])
         place = t["county"] if t["county"] != "嘉義縣" else "服務範圍外"
         results.append({"temple": T.public(t), "match": match, "cross_county": True, "straight_km": round(km, 1),
-                        "advice": f"這間廟在{place}，直線距離約 {km:.0f} 公里，走路太遠，建議搭車或請家人載您去。",
+                        "advice": f"這間廟在{place}，直線距離約 {km:.0f} 公里，走路太遠，建議請家人載您去；"
+                                  "要搭車的話，可以用 Google 地圖查怎麼去。",
                         "route": None, "transit": None, "_cost": 1e9 + km})
 
     # 要搭公車或走太久的，先查公車方案，排序才能用「實際要花的時間」

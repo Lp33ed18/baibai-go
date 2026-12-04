@@ -28,6 +28,7 @@ WALK_RADIUS_M = 700
 WALK_KMH = 3.0         # 長輩走到站牌的速度（約 0.8 × 一般步行）
 BUS_KMH = 22.0         # 鄉間公車平均速度（沒有站間時間時的估計）
 LONG_WAIT_MIN = 120    # 等車超過這麼久就不建議搭車
+TOO_FAR_WALK_MIN = 20  # 走路超過這麼久就太遠：有公車就建議搭（在家等到時間再出門），沒有就請家人載
 AREA_NAME = {"City/ChiayiCounty": "嘉義縣公車", "InterCity": "公路客運"}
 WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 
@@ -129,23 +130,36 @@ class Transit:
                          "next_departure": _hhmm(dep), "departure_day": int(dep // (24 * 60)),
                          "walk_to_stop_min": round(walk1), "walk_from_stop_min": round(walk2),
                          "walk_min": round(walk1) + round(walk2),
-                         "wait_min": round(dep - at_stop), "ride_min": round(arr - dep)}
+                         "wait_min": round(dep - at_stop), "ride_min": round(arr - dep),
+                         "leave_at": _hhmm(dep - walk1), "arrive_at": _hhmm(arr + walk2)}
                     o["total_min"] = o["walk_min"] + o["wait_min"] + o["ride_min"]
                     k = r["name"]
                     if k not in best_per_route or o["total_min"] < best_per_route[k]["total_min"]:
                         best_per_route[k] = o
         options = sorted(best_per_route.values(), key=lambda o: o["total_min"])[:3]
-        recommend, note = "walk", None
+        # advice（網頁照這個顯示）：公車比走路早到、或走路超過 20 分鐘 → 搭公車（在家等到 leave_at 再出門）；
+        # 沒有公車可搭又太遠 → 請家人載（family）。recommend 是第 1 版的欄位：建議搭車時搭車一定不比走路久。
+        recommend, advice, note = "walk", "walk", None
+        far = walk_only_min > TOO_FAR_WALK_MIN
+        how = "請家人載" if far else "走路或請家人載"
         if options and all(o["wait_min"] > LONG_WAIT_MIN for o in options):
             first = min(options, key=lambda o: o["wait_min"])
             if first["departure_day"] > 0:
-                note = f"今天的末班車已經過了，最早要等到明天 {first['next_departure']}，建議走路或請家人載。"
+                note = f"今天的末班車已經過了，最早要等到明天 {first['next_departure']}，建議{how}。"
             else:
-                note = f"下一班要等到 {first['next_departure']}，要等很久，建議走路或請家人載。"
-        elif options and options[0]["total_min"] < walk_only_min and options[0]["wait_min"] <= 40:
-            recommend = "bus"
+                note = f"下一班要等到 {first['next_departure']}，要等很久，建議{how}。"
+            advice = "family" if far else "walk"
+        elif options:
+            if options[0]["total_min"] < walk_only_min or far:
+                advice = "bus"
+            if options[0]["total_min"] <= walk_only_min:
+                recommend = "bus" if advice == "bus" else "walk"
+        elif far:
+            advice = "family"
+            # 不寫「沒有公車」：我們只查附近站牌，Google 地圖常常查得到要轉車的路線（使用者 2026-12-04 回報）
+            note = f"走路要 {round(walk_only_min)} 分鐘，太遠了，建議請家人載，或用 Google 地圖看怎麼去。"
         return {"source": self.source, "walk_only_min": round(walk_only_min, 1), "options": options,
-                "recommend": recommend, "note": note, "depart_at": depart.strftime("%Y-%m-%dT%H:%M")}
+                "recommend": recommend, "advice": advice, "note": note, "depart_at": depart.strftime("%Y-%m-%dT%H:%M")}
 
     # ----- 推薦出發時間 -----
     def suggest(self, start, temple, walk_only_min, date, n=3, want_bus=False, start_time=None):

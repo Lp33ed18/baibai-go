@@ -15,14 +15,15 @@ let page = "find";
 const LIST_LIMIT = 8;      // 選廟頁列出幾間
 let mode = "young";        // "young" 年輕人幫忙找、"elder" 長輩說話模式
 // 長輩模式的狀態：step = ask（等長輩說要去哪）、suggest（等長輩答應推薦的時間）、confirm（等對／不對）
-// asked：已經問過「有想去的嗎」；redo：確認時說了「不對」要重說（只有這時才保留剛剛的內容）
+// asks：這一輪問了幾次「有想去的嗎」（地點最多問兩次）；redo：確認時說了「不對」要重說（只有這時才保留剛剛的內容）
 const E = { step: "ask", intent: null, when: null, results: [], idx: 0, misses: 0, suggestion: null, departAt: null,
-  asked: false, redo: false };
+  asks: 0, redo: false };
 
 // 給測試與除錯看的狀態（契約見 docs/acceptance_v2.md）
 window.__baibai = {
   playCount: 0, routeId: null, stepIndex: null, phaseLog: [], playLog: [],
   route: () => (current && current.route ? current.route.geometry : null),
+  results: () => results,
   latLngToPoint: (lat, lon) => {
     const r = $("map").getBoundingClientRect(), p = map.latLngToContainerPoint([lat, lon]);
     return { x: p.x + r.left, y: p.y + r.top };
@@ -282,14 +283,33 @@ function showProcessing(stage) {
 }
 function stopProcessing() { clearInterval(procTimer); show("processing", false); }
 
+// 開發者版本（python app.py --dev）：伺服器存下每次的錄音；這裡記住最後一筆的 id，使用者按了對／不對再告訴伺服器
+let DEV = false, lastDevId = null;
+function voiceForm(blob, m, step) {
+  const fd = new FormData();
+  fd.append("audio", blob, "rec.wav"); fd.append("mode", m); fd.append("step", step || "");
+  return fd;
+}
+function devKeep(res) {
+  lastDevId = res.dev_id || null;
+  window.__baibai.lastDevId = lastDevId;
+  return res;
+}
+function devLabel(label) {
+  if (!DEV || !lastDevId) return;
+  const id = lastDevId;
+  lastDevId = null;   // 一筆錄音只記第一次按的
+  post("/api/dev/label", { id, label }).catch(() => { /* 只是開發者紀錄，失敗不影響使用 */ });
+}
 async function sendVoice(blob) {
   showProcessing(0);
-  const fd = new FormData(); fd.append("audio", blob, "rec.wav");
-  try { handleUnderstanding(await (await api("/api/voice", fd)).json()); }
+  const fd = voiceForm(blob, "young", "ask");
+  try { handleUnderstanding(devKeep(await (await api("/api/voice", fd)).json())); }
   catch (e) { stopProcessing(); showRetry("連線有問題：" + e.message); }
 }
 async function sendText(text) {
   showProcessing(2);
+  devKeep({});   // 打字的不是錄音：之後按對／不對不要記到上一筆錄音
   try { handleUnderstanding(await post("/api/intent", { text })); }
   catch (e) { stopProcessing(); showRetry("連線有問題：" + e.message); }
 }
@@ -360,11 +380,15 @@ function renderResults(data) {
     const tr = r.transit;
     if (tr && tr.options.length) {
       const o = tr.options[0];
-      html += `<div class="bus" data-testid="bus-box">🚌 ${esc(o.board_stop)} 搭 <b>${esc(o.route_name)}</b> 到 ${esc(o.alight_stop)}，下一班 ${o.next_departure}；` +
+      html += `<div class="bus" data-testid="bus-box">🚌 ${esc(o.board_stop)} 搭 <b>${esc(o.route_name)}</b> 到 ${esc(o.alight_stop)}：` +
+        `<b>${busWhen(o)}</b>（${ADVICE_TEXT[tr.advice] || ADVICE_TEXT.walk}）<br>` +
         `走路 ${o.walk_min} 分＋等車 ${o.wait_min} 分＋坐車 ${o.ride_min} 分＝${o.total_min} 分` +
-        `（${tr.recommend === "bus" ? "建議搭車" : "走路比較快"}）` +
-        (tr.note ? `<div class="bus-note">${esc(tr.note)}</div>` : "") +
+        (tr.note && !familyOf(r) ? `<div class="bus-note">${esc(tr.note)}</div>` : "") +
         `<div class="more">點這裡看公車時刻表與車子在哪裡 ›</div></div>`;
+    }
+    if (familyOf(r)) {   // 走路太遠、沒有公車（或等不到）：請家人載，給 Google 地圖查（只帶廟的座標）
+      html += `<div class="family-box" data-testid="family-box"><div class="far-text">${esc(tr.note)}</div>` +
+        `<a class="gmaps" data-testid="card-gmaps" href="${gmapsHref(t)}" target="_blank" rel="noopener noreferrer">🗺️ 用 Google 地圖查怎麼去</a></div>`;
     }
     if (r.suggest) {
       const sg = r.suggest;
@@ -394,6 +418,8 @@ function renderResults(data) {
     el.querySelectorAll("[data-testid=suggest-time], [data-testid=suggest-all-item]").forEach((b) =>
       b.addEventListener("click", (e) => { e.stopPropagation(); useSuggested(b.dataset.leave); }));
     const more = el.querySelector("[data-testid=suggest-more]");
+    const gm = el.querySelector("[data-testid=card-gmaps]");
+    if (gm) gm.addEventListener("click", (e) => e.stopPropagation());   // 開 Google 地圖，不要順便點進卡片
     if (more) more.addEventListener("click", (e) => {
       e.stopPropagation();
       el.querySelector(".suggest-all").classList.toggle("hidden");
@@ -452,10 +478,24 @@ function selectResult(i, speak = true) {
   $("route-title").textContent = `${i + 1}. ${r.temple.name}`;
   current = { temple: r.temple, route: r.route, result: r };
   show("arrived", false); show("offroute", false);
-  if (!r.route) {
+  const family = familyOf(r);
+  show("far-box", !r.route || family);
+  if (r.route || family) $("gmaps-link").href = gmapsHref(r.temple);
+  if (family) {   // 有走路路線但太遠、沒有公車：上面寫請家人載＋Google 地圖，下面的走路路線照樣可以用
+    $("far-text").textContent = `${r.transit.note}想走路的話，下面有路線。`;
+    $("far-addr").textContent = `地址：${r.temple.address}`;
+  }
+  if (!r.route) {   // 服務範圍外：沒有走路路線，寫地址、距離、建議請家人載，給 Google 地圖查大眾運輸（只帶廟的座標）
     layers.route.clearLayers(); show("nav", false); show("profile", false); show("here-label", false);
     window.__baibai.routeId = null;
-    map.setView([r.temple.lat, r.temple.lon], 12); return;
+    $("far-text").textContent = `${r.temple.name}在服務範圍外，直線距離約 ${r.straight_km} 公里，走路太遠了，建議請家人載您去。` +
+      "要搭車的話，按下面的按鈕用 Google 地圖查（會告訴您怎麼轉車）。";
+    $("far-addr").textContent = `地址：${r.temple.address}`;
+    $("gmaps-link").href = gmapsHref(r.temple);
+    L.marker([r.temple.lat, r.temple.lon]).addTo(layers.route);
+    map.setView([r.temple.lat, r.temple.lon], 12);
+    if (speak) say(`${r.temple.name}太遠了，建議請家人載您去，或是用 Google 地圖查怎麼搭車。`);
+    return;
   }
   setRoute(r.route);
   show("nav");
@@ -468,18 +508,33 @@ function selectResult(i, speak = true) {
   if (!speak) return;
   if (o) {   // 有公車：先問要走路還是搭公車（直接按模擬走路／手機定位也可以，就當作走路）
     const tr = r.transit;
-    say(`${r.temple.name}，要走路去還是搭公車去？走路大約 ${walk} 分鐘，搭公車大約 ${o.total_min} 分鐘，` +
-      `建議${tr.recommend === "bus" ? "搭公車" : "走路"}。請按下面的按鈕選一個。`);
-  } else say(`${r.temple.name}，走路大約 ${walk} 分鐘。${text}`);
+    const adv = tr.advice === "bus" ? `建議搭公車：${busWhen(o)}。` : tr.advice === "family" ? (tr.note || "太遠了，建議請家人載。")
+      : "建議走路。";
+    say(`${r.temple.name}，要走路去還是搭公車去？走路大約 ${walk} 分鐘；搭公車的話，${busWhen(o)}。${adv}請按下面的按鈕選一個。`);
+  } else if (family) say(`${r.temple.name}，${r.transit.note}`);
+  else say(`${r.temple.name}，走路大約 ${walk} 分鐘。${text}`);
 }
+// 走路超過 20 分鐘、附近沒有公車或公車等不到：後端建議請家人載（transit.advice === "family"）
+function familyOf(r) {
+  return !!(r.route && r.transit && r.transit.advice === "family" && r.transit.note);
+}
+// Google 地圖大眾運輸路線：只帶廟的座標，不帶使用者的位置（Google 會用手機自己的定位）
+function gmapsHref(t) {
+  return "https://www.google.com/maps/dir/?api=1&travelmode=transit&destination=" + encodeURIComponent(`${t.lat},${t.lon}`);
+}
+// 公車要等的話告訴長輩幾點出門（在家等），再說大約幾點到
+function busWhen(o) {
+  return (o.wait_min > 10 ? `${o.leave_at} 出門，` : "") + `搭 ${o.next_departure} 那班，大約 ${o.arrive_at} 到`;
+}
+const ADVICE_TEXT = { bus: "建議搭車", walk: "走路比較快", family: "太遠了，建議請家人載" };
 // 路線頁的「🚶 走路去」「🚌 搭公車去」：回傳公車方案（沒有就是 null）
 let chooseIdx = null;
 function setupChoose(i) {
   chooseIdx = i;
   const r = results[i], tr = r.transit, o = r.route && tr && tr.options.length ? tr.options[0] : null;
-  const busRec = !!o && tr.recommend === "bus";
+  const busRec = !!o && tr.advice === "bus";
   if (r.route) $("choose-walk").textContent = `🚶 走路去（約 ${Math.floor(r.route.walk_min + 0.5)} 分）` + (busRec || !o ? "" : "・建議");
-  if (o) $("choose-bus").textContent = `🚌 搭公車去（約 ${o.total_min} 分）` + (busRec ? "・建議" : "");
+  if (o) $("choose-bus").textContent = `🚌 搭公車去（${o.wait_min > 10 ? o.leave_at + " 出門，" : ""}約 ${o.arrive_at} 到）` + (busRec ? "・建議" : "");
   show("choose-bus", !!o);
   show("choose", !!o);   // 只有走路可以去就不用選（也免得頁面變長、地圖被捲出畫面）
   $("choose-walk").removeAttribute("data-recommended");
@@ -938,13 +993,15 @@ function todayLabel() {
   const d = new Date();
   return `現在（${d.getMonth() + 1}月${d.getDate()}號星期${WEEK[d.getDay()]}）`;
 }
+function cancelRecording() {   // 錄音丟掉、不送出
+  if (!rec) return;
+  const { stream, ctx, proc, btn } = rec;
+  rec = null;
+  proc.disconnect(); stream.getTracks().forEach((t) => t.stop()); ctx.close();
+  resetTalk(btn);
+}
 function setMode(m, push = true) {
-  if (rec) {   // 錄到一半換模式：這段錄音丟掉，不要送到另一個模式去處理
-    const { stream, ctx, proc, btn } = rec;
-    rec = null;
-    proc.disconnect(); stream.getTracks().forEach((t) => t.stop()); ctx.close();
-    resetTalk(btn);
-  }
+  cancelRecording();   // 錄到一半換模式：這段錄音丟掉，不要送到另一個模式去處理
   mode = m;
   try { localStorage.setItem("baibai-mode", m); } catch (e) { /* 無痕模式 */ }
   document.body.classList.toggle("elder-mode", m === "elder");
@@ -955,13 +1012,24 @@ function setMode(m, push = true) {
 }
 function elderReset() {
   Object.assign(E, { step: "ask", intent: null, when: null, results: [], idx: 0, misses: 0, suggestion: null, departAt: null,
-    asked: false, redo: false });
-  show("elder-answer", false); show("elder-go-box", false); show("elder-help", false);
+    asks: 0, redo: false });
+  elderButtons(null); show("elder-go-box", false); show("elder-help", false);
   $("to-young").classList.remove("flash");
   elderShow("請按大按鈕，說要去拜哪裡、什麼時候出發。\n例如：「我想去拜媽祖，明天早上七點出發」");
   elderLocate();
 }
 function elderShow(text) { $("elder-say").innerText = text; }
+// 確認（"confirm"）、推薦時間（"suggest"）時只留大大的按鈕，紅色說話按鈕藏起來；null＝回到說話按鈕
+function elderButtons(kind) {
+  if (kind) cancelRecording();   // 等結果時又按了大按鈕：按鈕要藏起來了，這段錄音丟掉（不然沒按鈕可以停）
+  show("elder-answer", !!kind);
+  show("elder-talk", !kind);
+  const many = kind === "confirm" && E.results.length > 1;
+  show("elder-prev", many && E.idx > 0);
+  show("elder-switch", many && E.idx < E.results.length - 1);
+  $("elder-yes").textContent = kind === "suggest" ? "好，就這個時間" : "✅ 對";
+  $("elder-no").textContent = kind === "suggest" ? "我要說別的時間" : "❌ 不對";
+}
 function elderSay(text) { elderShow(text); say(text); }
 function elderLocate() {   // 長輩模式的起點：現在的位置；拿不到就先用第一個預設地點
   const fallback = () => {
@@ -979,11 +1047,12 @@ function elderLocate() {   // 長輩模式的起點：現在的位置；拿不�
 }
 async function elderVoice(blob) {
   elderShow("聽到了，正在想…");
-  const fd = new FormData(); fd.append("audio", blob, "rec.wav");
-  try { elderHandle(await (await api("/api/voice", fd)).json()); }
+  const fd = voiceForm(blob, "elder", E.step);
+  try { elderHandle(devKeep(await (await api("/api/voice", fd)).json())); }
   catch (e) { elderShow("連線有問題：" + e.message); }
 }
 async function elderText(text) {
+  devKeep({});
   try { elderHandle(await post("/api/intent", { text })); }
   catch (e) { elderShow("連線有問題：" + e.message); }
 }
@@ -1018,8 +1087,8 @@ function elderHandle(res) {
     if (a === "next") return elderNext();
     if (a === "no" && (ok || it.when)) { E.intent = mergeIntent(E.intent, it); return elderPlan(); }
     if (a === "no") {
-      E.step = "ask"; E.redo = true; show("elder-answer", false);
-      return elderSay("好，那請再按一次大按鈕，說您要去哪裡、什麼時候出發。");
+      E.step = "ask"; E.redo = true; elderButtons(null);
+      return elderSay("好，請再按一次大按鈕，說您要去哪裡、什麼時候出發。");
     }
     if (ok || it.when) { E.intent = mergeIntent(E.intent, it); return elderPlan(); }
     return elderMiss();
@@ -1038,14 +1107,21 @@ function elderHandle(res) {
       return elderPlan();
     }
     if (ok && hasWhat(it)) { E.intent = mergeIntent(E.intent, it); return elderPlan(); }
-    if (a === "no") return elderSay("好，那請按大按鈕，直接說幾點出發，例如「早上九點」。");
+    if (a === "no") { elderButtons(null); return elderSay("好，那請按大按鈕，直接說幾點出發，例如「早上九點」。"); }
     return elderMiss();
   }
   // ask：剛開始、說了「不對」之後重說、或問了「有想去的嗎」之後的回答
+  // 地點（神明或廟名）和時間分開記，哪個先講都可以：缺地點就問（最多兩次），沒講時間就當作現在出發
   if (res.status === "no_speech") return elderMiss();
-  if (E.asked) {   // 已經問過一次：有講神明或廟名就照著找；沒講（「沒有」「都可以」或其他）就推薦附近的
-    E.asked = false;
-    E.intent = mergeIntent(E.intent, hasWhat(it) ? it : { ...it, deity: null, temple_name: null });
+  if (E.asks > 0) {   // 正在等地點
+    if (hasWhat(it)) { E.asks = 0; E.intent = mergeIntent(E.intent, it); return elderPlan(); }
+    if (it.when && !res.any_place && E.asks < 2) {   // 又只講時間：記住新的時間，再問一次
+      E.intent = mergeIntent(E.intent, it);
+      return elderAskWhere(`好，${it.when.label}出發。`);
+    }
+    // 說「沒有」「都可以」、問兩次了、或講了別的：推薦附近的廟
+    E.asks = 0;
+    E.intent = mergeIntent(E.intent, { ...it, deity: null, temple_name: null });
     return elderPlan();
   }
   if (E.redo) {    // 說了「不對」重說：保留剛剛的內容，只改這次有說到的
@@ -1056,13 +1132,17 @@ function elderHandle(res) {
   }
   // 新的一次：不沿用上一次的條件
   E.intent = { ...it };
-  if (!hasWhat(it)) {   // 沒說要去哪：老實說聽到什麼，問一次
-    E.asked = true; E.misses = 0;
-    show("elder-answer", false);
-    return elderSay(`我聽到您說「${res.text || ""}」。請問有想去拜哪一種神明或哪一間廟嗎？` +
-      "沒有的話，按大按鈕說「沒有」，我幫您推薦附近的廟。");
+  if (!hasWhat(it)) {   // 沒說要去哪：只講時間就記住時間再問；都沒講就老實說聽到什麼，問一次
+    if (res.any_place) return elderPlan();   // 一開始就說「都可以」「隨便」：直接推薦附近的
+    if (it.when) return elderAskWhere(`好，${it.when.label}出發。`);
+    return elderAskWhere(`我聽到您說「${res.text || ""}」。`, "沒有的話，按大按鈕說「沒有」，我幫您推薦附近的廟。");
   }
   return elderPlan();
+}
+function elderAskWhere(head, tail = "沒有的話說「沒有」，我推薦附近的。") {
+  E.asks += 1; E.misses = 0;
+  elderButtons(null);
+  return elderSay(head + "請問有想去拜哪一種神明或哪一間廟嗎？" + tail);
 }
 function clockText(hhmm) {
   const [h, m] = hhmm.split(":").map(Number);
@@ -1077,7 +1157,7 @@ function whatText(it) {
 }
 async function elderPlan() {
   E.misses = 0;   // 聽懂了：「聽不清楚」重新算（要連續兩次才提醒請家人幫忙）
-  show("elder-answer", false); show("elder-go-box", false);
+  elderButtons(null); show("elder-go-box", false);
   if (!start) elderLocate();
   if (!start && presets.length) setStart(presets[0].lat, presets[0].lon);
   const it = E.intent, w = it.when;
@@ -1099,8 +1179,8 @@ async function elderPlan() {
         text = `${w.label}，建議${clockText(first.leave)}出發，走路大約 ${first.walk_min} 分鐘到${r.temple.name}。`;
       }
       if (w.holiday_note) text += w.holiday_note;
-      text += "要這個時間的話，按大按鈕說「好」；想要別的時間，就直接說幾點。";
-      show("elder-answer");
+      text += "要這個時間的話，按「好，就這個時間」；想要別的時間，按「我要說別的時間」。";
+      elderButtons("suggest");
       return elderSay(text);
     }
     E.departAt = w && w.depart_at ? w.depart_at : null;
@@ -1115,36 +1195,48 @@ async function elderPlan() {
 function busOf(r) {
   const tr = r.transit;
   if (!tr || !tr.options.length) return null;
-  return tr.recommend === "bus" || (E.intent.want_bus && tr.note == null) ? tr.options[0] : null;
+  return tr.advice === "bus" || (E.intent.want_bus && tr.note == null) ? tr.options[0] : null;
 }
 function elderConfirm() {
   const r = E.results[E.idx], it = E.intent, w = it.when;
   const when = w && !w.now ? w.label : todayLabel();
   let how;
   const o = busOf(r);
-  if (o) how = `到${o.board_stop}搭${o.route_name}，${o.next_departure} 的車，全程大約 ${o.total_min} 分鐘`;
+  if (o) how = `搭公車：${busWhen(o)}（在${o.board_stop}搭${o.route_name}）`;
   else if (r.route) how = `走路大約 ${Math.floor(r.route.walk_min + 0.5)} 分鐘`;
   else how = r.advice;
   let text = `我聽到的是：${whatText(it)}，${when}出發。推薦您去${r.temple.name}，${how}。`;
   if (w && w.holiday_note) text += w.holiday_note;
   else if (r.transit && r.transit.note) text += r.transit.note;
-  text += "對的話，按大按鈕說「對」；不對就說「不對」。";
+  const last = E.results.length > 1 && E.idx === E.results.length - 1;
+  text += last ? "這是最後一間了。對的話按「對」，不對按「不對」，想回去看剛剛那間按「上一間」。"
+    : "對的話按「對」，不對按「不對」，想看別間按「換一間」。";
   E.step = "confirm";
-  show("elder-answer");
+  elderButtons("confirm");
   elderSay(text);
 }
 function elderNext() {
-  if (E.idx + 1 >= E.results.length) {
-    E.step = "ask"; show("elder-answer", false);
+  if (E.idx + 1 >= E.results.length) {   // 最後一間：不要重來，剛剛找到的都留著
+    if (E.results.length > 1) return elderSay("這是最後一間了。可以按「上一間」回去看，或按「不對」重新說。");
+    E.step = "ask"; elderButtons(null);
     return elderSay("附近沒有別間了。想換別的神明或廟，請按大按鈕直接說。");
   }
   E.idx += 1;
   elderConfirm();
 }
+function elderPrev() {
+  if (E.idx <= 0) return;
+  E.idx -= 1;
+  elderConfirm();
+}
 function elderAccept() {
   const r = E.results[E.idx];
-  show("elder-answer", false);
-  if (!r.route && !busOf(r)) { E.step = "ask"; return elderSay(r.advice || "這間太遠了，沒辦法帶路，請換一間。"); }
+  elderButtons(null);
+  if ((!r.route || familyOf(r)) && !busOf(r)) {   // 太遠、沒公車：帶到那間廟的頁面（請家人載、Google 地圖按鈕），不直接帶路
+    E.step = "done";
+    results = E.results; lastIntent = E.intent;
+    return selectResult(E.idx);
+  }
   const later = E.departAt && new Date(E.departAt) - new Date() > 15 * 60 * 1000;
   if (later) {
     E.step = "ready";
@@ -1183,8 +1275,8 @@ $("talk-btn").addEventListener("click", () => {
   if (rec) stopRecording();
   else startRecording().catch((e) => showRetry("沒辦法使用麥克風：" + e.message));
 });
-$("confirm-yes").addEventListener("click", () => findTemples(false));
-$("confirm-retry").addEventListener("click", () => { show("confirm", false); startRecording().catch((e) => showRetry(e.message)); });
+$("confirm-yes").addEventListener("click", () => { devLabel("yes"); findTemples(false); });
+$("confirm-retry").addEventListener("click", () => { devLabel("no"); show("confirm", false); startRecording().catch((e) => showRetry(e.message)); });
 $("start-here").addEventListener("click", () => { $("start").value = "gps"; onStartChange(); });
 $("start-text-form").addEventListener("submit", (e) => { e.preventDefault(); const q = $("start-text").value.trim(); if (q) startFromText(q); });
 $("type-form").addEventListener("submit", (e) => { e.preventDefault(); const t = $("type-input").value.trim(); if (t) sendText(t); });
@@ -1199,8 +1291,11 @@ $("elder-talk").addEventListener("click", () => {
     startRecording(elderVoice, "elder-talk").catch((e) => elderShow("沒辦法使用麥克風：" + e.message));
   }
 });
-$("elder-yes").addEventListener("click", () => hush() || elderHandle({ status: "not_understood", answer: "yes", intent: {} }));
-$("elder-no").addEventListener("click", () => hush() || elderHandle({ status: "not_understood", answer: "no", intent: {} }));
+$("elder-yes").addEventListener("click", () => hush() || devLabel("yes") || elderHandle({ status: "not_understood", answer: "yes", intent: {} }));
+// 推薦時間時按「我要說別的時間」不代表聽錯，不記「不對」
+$("elder-no").addEventListener("click", () => hush() || (E.step === "confirm" && devLabel("no")) || elderHandle({ status: "not_understood", answer: "no", intent: {} }));
+$("elder-prev").addEventListener("click", () => { hush(); if (E.step === "confirm") elderPrev(); });
+$("elder-switch").addEventListener("click", () => hush() || devLabel("next") || elderHandle({ status: "not_understood", answer: "next", intent: {} }));
 $("elder-go").addEventListener("click", () => { hush(); show("elder-go-box", false); elderStartNav(); });
 $("elder-next").addEventListener("click", () => { hush(); history.back(); setTimeout(elderNext, 50); });
 $("elder-type-form").addEventListener("submit", (e) => { e.preventDefault(); const t = $("elder-type").value.trim(); if (t) elderText(t); });
@@ -1233,3 +1328,4 @@ initStart().then(() => {
 });
 document.querySelectorAll("[data-pages]").forEach((el) => el.classList.toggle("off-page", !el.dataset.pages.split(" ").includes("find")));
 initCategories();
+api("/api/health").then((r) => r.json()).then((h) => { DEV = !!h.dev; show("dev-banner", DEV); }).catch(() => {});
