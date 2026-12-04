@@ -41,7 +41,7 @@ def _by_deity(deity, lat, lon):
     return _near(far, lat, lon)[:1]
 
 
-def recommend(net, intent, lat, lon, transit=None, depart=None):
+def recommend(net, intent, lat, lon, transit=None, depart=None, top=3, suggest_date=None, suggest_from=None):
     f = float(intent.get("speed_factor") or 0.8)
     cands = candidates(intent, lat, lon)
     results = []
@@ -84,9 +84,12 @@ def recommend(net, intent, lat, lon, transit=None, depart=None):
         return (not is_named, over, match_rank, effective_min(r), r["_cost"])
 
     results.sort(key=key)
-    results = results[:3]
+    results = results[:max(1, top)]
     for r in results:
         r.pop("_cost", None)
+        if suggest_date and transit is not None and r["route"]:  # 幫我推薦出發時間
+            r["suggest"] = transit.suggest((lat, lon), r["temple"], r["route"]["walk_min"], suggest_date,
+                                           want_bus=bool(intent.get("want_bus")), start_time=suggest_from)
 
     return {"results": results, "speech": speech(results, intent),
             "notes": ["路網與休息點來自 OpenStreetMap，資料可能不完整（OSM 資料可能不完整），階梯只做提醒。",

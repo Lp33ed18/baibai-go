@@ -15,7 +15,19 @@ DEITY_KEYWORDS = {
     "月老": ["月下老人", "月老"],
     "文昌": ["文昌"],
     "土地公": ["福德", "土地公", "財神"],
+    "保生大帝": ["保生大帝", "大道公", "吳真人"],
+    "玄天上帝": ["玄天上帝", "上帝公", "真武大帝", "北極"],
+    "觀音佛祖": ["觀音", "觀世音", "佛祖", "釋迦", "牟尼", "三聖佛"],
+    "王爺千歲": ["王爺", "千歲", "代王"],
+    "三山國王": ["三山國王"],
+    "三官大帝": ["三官大帝"],
 }
+# 首頁的分類按鈕（順序就是畫面上的順序）；「其他」= 不屬於上面任何一類
+CATEGORIES = [
+    ("媽祖", "媽祖"), ("土地公", "土地公"), ("保生大帝", "保生大帝"), ("玄天上帝", "上帝公"),
+    ("觀音佛祖", "觀音佛祖"), ("王爺千歲", "王爺千歲"), ("三山國王", "三山國王"), ("三官大帝", "三官大帝"),
+    ("月老", "月老（求姻緣）"), ("文昌", "文昌（考試讀書）"), ("其他", "其他神明"),
+]
 # 「聖母」太寬（例如順天聖母、瑤池金母不是媽祖），媽祖另外排除這些
 NOT_MAZU = ["順天聖母", "註生", "地母", "金母", "王母"]
 
@@ -30,11 +42,24 @@ def short_name(official, address):
 
 def deity_match(deity_text, deity):
     text = deity_text or ""
+    if deity == "其他":
+        return not any(deity_match(text, d) for d in DEITY_KEYWORDS)
     if not any(k in text for k in DEITY_KEYWORDS[deity]):
         return False
     if deity == "媽祖" and not any(k in text for k in ["天上聖母", "媽祖", "天后"]):
         return not any(k in text for k in NOT_MAZU)
     return True
+
+
+def categories():
+    """分類按鈕：[{id, label, count}]，count = 當地主祀加配祀有這位神明的廟數。"""
+    local = local_temples()
+    out = []
+    for key, label in CATEGORIES:
+        n = sum(1 for t in local if deity_match(t["deity"], key)
+                or (key != "其他" and any(deity_match(d["name"], key) for d in t["secondary_deities"])))
+        out.append({"id": key, "label": label, "count": n})
+    return out
 
 
 def haversine_km(lat1, lon1, lat2, lon2):

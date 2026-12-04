@@ -29,17 +29,22 @@ AREAS = [
     ("test_v2_7_busdetail", "7 公車詳細頁與即時動態"),
     ("test_v2_8_trip", "8 搭公車帶路"),
     ("test_v2_9_audio", "9 依雜訊調整前處理與錯字修正"),
+    ("test_v2_10_elder", "10 長輩說話模式與推薦出發時間"),
+    ("test_v2_11_ux", "11 操作改善（推薦時間、改出發地點、走路／搭車選擇、切語音、分頁圖示）"),
+    ("test_v2_12_ask", "12 自己按結束錄音、沒說去哪先問"),
     ("test_v2_report", "真人錄音報告（不算通過或失敗）"),
 ]
 
 # 每一區最少要跑到的測試數，避免測試被刪掉或改名後「零項失敗」就印 OK
 _NORMAL = {"test_v2_1_route": 4, "test_v2_2_gps": 3, "test_v2_3_refresh": 2, "test_v2_4_simclick": 2,
            "test_v2_5_voice_profile": 4, "test_v2_6_depart": 5, "test_v2_7_busdetail": 6, "test_v2_8_trip": 6,
-           "test_v2_9_audio": 3, "test_v2_report": 1}
+           "test_v2_9_audio": 3, "test_v2_10_elder": 8, "test_v2_11_ux": 18, "test_v2_12_ask": 10,
+           "test_v2_report": 1}
 MIN_TESTS = {
     "normal": _NORMAL,
     "quick": dict(_NORMAL, test_v2_2_gps=2, test_v2_3_refresh=0, test_v2_4_simclick=0, test_v2_5_voice_profile=1,
-                  test_v2_6_depart=4, test_v2_7_busdetail=5, test_v2_8_trip=5, test_v2_9_audio=1),
+                  test_v2_6_depart=4, test_v2_7_busdetail=5, test_v2_8_trip=5, test_v2_9_audio=1,
+                  test_v2_10_elder=5, test_v2_11_ux=10, test_v2_12_ask=2),
     "subset": {k: 0 for k in _NORMAL},
 }
 

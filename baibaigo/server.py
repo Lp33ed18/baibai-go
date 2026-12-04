@@ -1,18 +1,20 @@
 """網頁伺服器：API 與靜態網頁。介面契約見 docs/acceptance.md。"""
 import base64
 import logging
+import re
 import threading
 import time
+from datetime import datetime
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import audio, intent, metrics, nav, recommend, routing, stt, temples, terrain, tdx, trip, tts
+from . import audio, intent, metrics, nav, recommend, routing, stt, temples, terrain, tdx, trip, tts, when
 from .live import Live
 from .config import PRESETS, STATIC
-from .transit import Transit, parse_depart
+from .transit import TZ, Transit, parse_depart
 
 log = logging.getLogger("baibaigo")
 app = FastAPI(title="拜拜 Go")
@@ -59,6 +61,15 @@ def index():
     return FileResponse(STATIC / "index.html")
 
 
+FAVICON = ("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'>"
+           "<text y='.9em' font-size='90'>🏮</text></svg>")
+
+
+@app.get("/favicon.ico")
+def favicon():
+    return Response(FAVICON.encode("utf-8"), media_type="image/svg+xml")
+
+
 @app.get("/compare")
 def compare_page():
     return FileResponse(STATIC / "compare.html")
@@ -72,6 +83,26 @@ def health():
             "cache": {"road_network": routing.cached(), "dtm": terrain.cached()},
             "transit_source": state["transit"].source if state["transit"] else None,
             "tdx_calls": tdx.calls[0] + live.calls}
+
+
+@app.get("/api/categories")
+def categories():
+    return temples.categories()
+
+
+@app.get("/api/place")
+def place(q: str):
+    """起點打字：預設地點或當地廟名 → 座標。"""
+    q = q.strip()
+    for p in PRESETS:
+        if q and (q in p["name"] or p["name"] in q):
+            return {"name": p["name"], "lat": p["lat"], "lon": p["lon"]}
+    t, name = temples.find_in_text(q)
+    if t is None:
+        t = temples.resolve_name(q, PRESETS[0]["lat"], PRESETS[0]["lon"])
+    if t is None:
+        raise HTTPException(404, f"找不到「{q}」，可以打預設地點或廟名")
+    return {"name": temples.public(t)["name"], "lat": t["lat"], "lon": t["lon"]}
 
 
 @app.get("/api/presets")
@@ -125,6 +156,9 @@ class RecommendIn(BaseModel):
     start: Point
     intent: dict
     depart_at: str | None = None
+    limit: int = 3   # 預設前 3 名；選廟頁送 8，列出附近全部
+    suggest_date: str | None = None   # "YYYY-MM-DD"：幫我推薦那天的出發時間
+    suggest_from: str | None = None   # "HH:MM"：大概幾點以後出發；沒給時今天＝現在、其他天＝07:00
 
 
 def _depart(s):
@@ -134,10 +168,39 @@ def _depart(s):
         raise HTTPException(400, "depart_at 格式要是 YYYY-MM-DDTHH:MM")
 
 
+def _suggest_from(date, frm):
+    """推薦模式的起算時間：今天不早於現在；沒給時今天＝現在、其他天＝07:00。"""
+    now = datetime.now(TZ)
+    if frm is not None:
+        if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", frm):
+            raise HTTPException(400, "suggest_from 格式要是 HH:MM")
+    if date == now.date().isoformat():
+        return max(frm or "00:00", now.strftime("%H:%M"))
+    return frm or "07:00"
+
+
 @app.post("/api/recommend")
 def do_recommend(body: RecommendIn):
     net = need_ready()
-    return recommend.recommend(net, body.intent, body.start.lat, body.start.lon, state["transit"], _depart(body.depart_at))
+    if body.suggest_date:
+        try:
+            parse_depart(body.suggest_date + "T07:00")
+        except ValueError:
+            raise HTTPException(400, "suggest_date 格式要是 YYYY-MM-DD")
+        body.suggest_from = _suggest_from(body.suggest_date, body.suggest_from)
+        if not body.depart_at:   # 公車框也用同一個時間算，跟推薦的班次一致
+            body.depart_at = f"{body.suggest_date}T{body.suggest_from}"
+    depart = _depart(body.depart_at)
+    data = recommend.recommend(net, body.intent, body.start.lat, body.start.lon, state["transit"], depart,
+                               max(1, min(body.limit, 12)), body.suggest_date, body.suggest_from)
+    now = datetime.now(TZ)
+    if body.depart_at:
+        data["basis"] = {"depart_at": depart.strftime("%Y-%m-%dT%H:%M"), "now": False,
+                         "label": when.label(now, depart.date(), depart)}
+    else:
+        data["basis"] = {"depart_at": now.strftime("%Y-%m-%dT%H:%M"), "now": True,
+                         "label": when.label(now, now.date(), now_flag=True)}
+    return data
 
 
 @app.post("/api/tts")

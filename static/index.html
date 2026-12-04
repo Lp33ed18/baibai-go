@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>拜拜 Go</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏮</text></svg>">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <link rel="stylesheet" href="/static/style.css">
 </head>
@@ -14,37 +15,69 @@
 </header>
 
 <main>
-  <section class="card start">
+  <nav class="modes" aria-label="使用模式">
+    <button id="mode-elder" data-testid="mode-elder">👵 長輩說話模式</button>
+    <button id="mode-young" data-testid="mode-young">🧑 年輕人幫忙找</button>
+  </nav>
+
+  <section class="card start" data-pages="find list">
     <label for="start">從哪裡出發？</label>
-    <select id="start" data-testid="start-preset"></select>
+    <div class="row start-row">
+      <button class="secondary here-btn" id="start-here" data-testid="start-here">📍 現在的位置</button>
+      <select id="start" data-testid="start-preset"></select>
+    </div>
+    <form id="start-text-form" class="type-form">
+      <input id="start-text" data-testid="start-text" placeholder="或打地名、廟名，例如：新港奉天宮" aria-label="打字輸入出發地點">
+      <button type="submit" data-testid="start-text-go">設為起點</button>
+    </form>
     <p id="start-note" class="note"></p>
     <div class="depart row">
       <label class="inline">出發時間
         <select id="depart-mode" data-testid="depart-mode">
           <option value="now" selected>現在出發</option><option value="custom">指定時間</option>
+          <option value="suggest">幫我推薦時間</option>
         </select>
       </label>
       <select id="depart-day" data-testid="depart-day" disabled>
-        <option value="today" selected>今天</option><option value="tomorrow">明天</option>
+        <option value="today" selected>今天</option><option value="tomorrow">明天</option><option value="dayafter">後天</option>
       </select>
       <input id="depart-time" data-testid="depart-time" type="time" value="08:00" disabled aria-label="出發時刻">
     </div>
   </section>
 
+  <!-- 長輩說話模式：全部用說的 -->
+  <section id="elder" class="card center elder" data-pages="elder">
+    <p id="elder-where" class="note" data-testid="elder-where">正在找您現在的位置…</p>
+    <button id="elder-talk" class="talk" data-testid="elder-talk">按一下說話</button>
+    <p id="elder-say" class="elder-say" data-testid="elder-say">請按大按鈕，說要去拜哪裡、什麼時候出發。<br>例如：「我想去拜媽祖，明天早上七點出發」</p>
+    <div id="elder-answer" class="row elder-answer hidden">
+      <button class="primary" id="elder-yes" data-testid="elder-yes">對 ✔</button>
+      <button class="secondary" id="elder-no" data-testid="elder-no">不對 ✘</button>
+    </div>
+    <div id="elder-go-box" class="hidden">
+      <button class="primary big-go" id="elder-go" data-testid="elder-go">開始帶路</button>
+    </div>
+    <div id="elder-help" class="elder-help hidden" data-testid="elder-help">
+      <p>可以請家人幫忙，或是自己打字：</p>
+      <form id="elder-type-form" class="type-form">
+        <input id="elder-type" data-testid="elder-type" placeholder="例如：我想去拜土地公，明天早上八點" aria-label="打字輸入">
+        <button type="submit" data-testid="elder-type-submit">送出</button>
+      </form>
+    </div>
+    <button class="secondary to-young" id="to-young" data-testid="to-young">聽不清楚？改用年輕人模式（打字、點選）</button>
+  </section>
+
   <!-- 1 待機／2 錄音中 -->
-  <section id="talk" class="card center">
+  <section id="talk" class="card center" data-pages="find">
     <button id="talk-btn" class="talk" data-testid="talk-button">按一下說話</button>
     <div id="rec-info" class="rec-info hidden">
       <div id="rec-timer" class="rec-timer">0 秒</div>
       <div class="levels" id="levels"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
       <p class="note">說完停一下會自動送出，或再按一下</p>
     </div>
-    <div class="chips" id="quick">
-      <button data-say="附近有拜媽祖的廟嗎">想拜媽祖</button>
-      <button data-say="我想求姻緣，要去哪裡拜月老">想求姻緣</button>
-      <button data-say="我想去拜土地公">土地公</button>
-      <button data-say="我腳不好，不要走太遠">腳不好</button>
-    </div>
+    <p class="label">或是直接點想拜的神明：</p>
+    <div class="cats" id="categories" data-testid="categories"></div>
+    <label class="inline slow"><input type="checkbox" id="slow" data-testid="slow-toggle"> 我腳不好，走慢一點</label>
     <form id="type-form" class="type-form">
       <input id="type-input" data-testid="type-input" placeholder="也可以打字，例如：我想去新港奉天宮" aria-label="打字輸入">
       <button type="submit" data-testid="type-submit">送出</button>
@@ -53,14 +86,14 @@
   </section>
 
   <!-- 3 處理中 -->
-  <section id="processing" class="card hidden">
+  <section id="processing" class="card hidden" data-pages="find">
     <ol class="steps" id="proc-steps">
       <li>傳到電腦</li><li>去掉雜音</li><li>辨識中</li><li>找適合的廟</li>
     </ol>
   </section>
 
   <!-- 4 確認 -->
-  <section id="confirm" class="card hidden">
+  <section id="confirm" class="card hidden" data-pages="find">
     <p class="label">我聽到的是：</p>
     <p class="big" id="confirm-text" data-testid="confirm-text"></p>
     <div class="chips solid" id="confirm-intent" data-testid="confirm-intent"></div>
@@ -70,21 +103,38 @@
     </div>
   </section>
 
-  <!-- 推薦結果 -->
-  <section id="results" class="hidden">
-    <p class="speech" id="speech"></p>
-    <div id="cards"></div>
+  <!-- 第 2 頁：選廟 -->
+  <section class="page-head" data-pages="list">
+    <button class="secondary back" id="back-find" data-testid="back-find">‹ 重新找廟</button>
+    <h2>選一間要去的廟</h2>
+  </section>
+  <p class="speech" id="speech" data-pages="list"></p>
+
+  <!-- 第 3 頁：路線 -->
+  <section class="page-head" data-pages="route">
+    <button class="secondary back" id="back-list" data-testid="back-list">‹ 回上一頁</button>
+    <h2 id="route-title"></h2>
   </section>
 
-  <section class="card map-card">
+  <section class="card map-card" data-pages="list route">
+    <div class="pick-row" data-pages="list">
+      <button class="secondary" id="start-pick" data-testid="start-pick" aria-pressed="false">📍 改出發地點</button>
+      <span id="start-pick-hint" class="pick-hint hidden" data-testid="start-pick-hint">點地圖選新的出發地點（再按一次取消）</span>
+    </div>
     <div id="map" data-testid="map"></div>
     <canvas id="profile" height="120" class="hidden" data-testid="elevation-profile" data-progress-m="0"></canvas>
     <p id="here-label" class="here hidden" data-testid="here-label"></p>
     <div id="nav" class="nav hidden">
+      <div id="choose" class="choose">
+        <p class="choose-q">要怎麼去？</p>
+        <button id="choose-walk" class="choose-btn" data-testid="choose-walk"></button>
+        <button id="choose-bus" class="choose-btn hidden" data-testid="choose-bus"></button>
+      </div>
       <p id="trip-phase" class="trip-phase hidden" data-testid="trip-phase"></p>
       <p class="instruction" id="instruction" data-testid="instruction"></p>
       <div class="row">
         <button class="secondary" id="replay" data-testid="replay">🔊 再聽一次</button>
+        <button class="secondary elder-only" id="elder-next" data-testid="elder-next">換一間</button>
         <label class="inline"><input type="checkbox" id="auto-say" data-testid="auto-say" checked> 自動唸</label>
       </div>
       <div class="row">
@@ -111,6 +161,13 @@
       </div>
     </div>
     <p class="note" id="map-note">地圖：© OpenStreetMap contributors。路網資料可能不完整，階梯只做提醒。</p>
+    <p class="note" data-pages="list">要換出發地點請先按「📍 改出發地點」再點地圖；點廟的標記或下面的卡片看路線。</p>
+  </section>
+
+  <!-- 推薦結果（第 2 頁） -->
+  <section id="results" class="hidden" data-pages="list">
+    <p id="basis-line" class="basis" data-testid="basis-line"></p>
+    <div id="cards"></div>
   </section>
 </main>
 
@@ -128,7 +185,7 @@
       <div><h3>停靠站</h3><ol id="bd-stops" class="bd-stops"></ol></div>
       <div><h3 id="bd-tt-title">時刻表（上車站）</h3><ul id="bd-timetable" class="bd-tt"></ul></div>
     </div>
-    <p class="note">資料來源：交通部 TDX 運輸資料流通服務；實際班次以客運公告為準。</p>
+    <p class="note">資料來源：交通部 TDX 運輸資料流通服務。出門前記得查一下客運公告喔。</p>
   </div>
 </div>
 

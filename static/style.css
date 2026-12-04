@@ -87,10 +87,59 @@ button, .button { font: inherit; cursor: pointer; border-radius: 14px; border: 0
 .bd-tt li { background: #efe7dc; border-radius: 8px; padding: 2px 8px; font-size: 18px; }
 .bd-tt li.next { background: var(--red); color: #fff; font-weight: 700; }
 .bd-tt li.past { color: #aaa; }
-.bus-dot { width: 22px; height: 22px; border-radius: 50%; background: var(--green); border: 3px solid #fff; box-shadow: 0 0 0 2px var(--green); }
+.bus-marker { display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.bus-icon { line-height: 1; background: #fff; border: 3px solid var(--green); border-radius: 30%; padding: 2px 3px;
+            box-shadow: 0 2px 6px rgba(0, 0, 0, .35); }
+.bus-plate { margin-top: 2px; background: var(--green); color: #fff; font-size: 12px; font-weight: 700; padding: 0 5px;
+             border-radius: 6px; white-space: nowrap; }
+.off-page { display: none !important; }
+.page-head { display: flex; align-items: center; gap: 12px; }
+.page-head h2 { margin: 0; font-size: 26px; }
+.back { font-size: 20px; padding: 8px 14px; white-space: nowrap; }
+.cats { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin: 10px 0; }
+.cats button { background: #fff3d6; border: 2px solid var(--gold); border-radius: 16px; padding: 12px 8px; font-size: 22px; font-weight: 700; }
+.cats button small { display: block; font-size: 15px; font-weight: 400; color: var(--muted); }
+.cats button:active { background: var(--gold); }
+.slow { justify-content: center; font-size: 20px; margin: 4px 0 8px; }
+.slow input { width: 22px; height: 22px; }
+.temple-num { background: var(--red); color: #fff; border: 3px solid #fff; border-radius: 50%; width: 30px; height: 30px; display: flex;
+              align-items: center; justify-content: center; font-weight: 700; font-size: 16px; box-shadow: 0 1px 4px rgba(0, 0, 0, .4); }
+.modes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.modes button { font-size: 22px; font-weight: 700; padding: 14px 8px; background: #efe7dc; border: 3px solid transparent; }
+.modes button.on { background: #fff; border-color: var(--red); color: var(--red); }
+.start-row { margin-top: 0; }
+.start-row select { flex: 1; width: auto; }
+.here-btn { font-weight: 700; white-space: nowrap; }
+.elder .talk { width: 260px; height: 260px; font-size: 40px; }
+.elder-say { font-size: 28px; font-weight: 700; line-height: 1.5; margin: 10px 0; }
+.elder-answer { justify-content: center; }
+.elder-answer button { font-size: 34px; padding: 18px 36px; }
+.big-go { font-size: 36px; padding: 20px 40px; margin: 10px 0; }
+.elder-help { background: #fff3d6; border-radius: 14px; padding: 12px; margin: 10px 0; font-size: 22px; }
+.to-young { margin-top: 14px; font-size: 18px; }
+.to-young.flash { font-size: 24px; font-weight: 700; background: var(--gold); animation: pulse 1.2s 4; }
+.elder-only { display: none; }
+body.elder-mode .elder-only { display: inline-block; }
+body.elder-mode .instruction { font-size: 32px; }
+.suggest { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; align-items: center; }
+.suggest button { background: #e8f3ea; border: 2px solid var(--green); font-size: 19px; padding: 6px 12px; }
 /* 比較頁 */
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .grid2 img { width: 100%; }
 .grid2 canvas { width: 100%; height: 90px; }
 .cer { font-size: 26px; font-weight: 700; }
 @media (max-width: 600px) { .grid2, .bd-cols { grid-template-columns: 1fr; } .talk { width: 200px; height: 200px; } }
+
+/* 第 11 區：推薦時間、改出發地點、走路／搭公車選擇 */
+.basis { margin: 0 0 8px; color: var(--muted); font-size: 19px; }
+.suggest .link { background: none; border: none; color: var(--green); font-weight: 700; padding: 6px 4px; }
+.suggest-all { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; }
+.pick-row { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; flex-wrap: wrap; }
+#start-pick.on { background: var(--gold); border: 2px solid var(--ink); }
+.pick-hint { color: var(--red); font-weight: 700; }
+.choose { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 10px; }
+.choose-q { width: 100%; margin: 0; font-weight: 700; }
+.choose-btn { flex: 1 1 220px; font-size: 26px; padding: 16px 18px; border-radius: 16px; background: #efe7dc;
+              border: 3px solid transparent; color: var(--ink); }
+.choose-btn[data-recommended="1"] { background: #e8f3ea; border-color: var(--green); }
+.choose-btn.picked { border-color: var(--ink); box-shadow: 0 0 0 3px var(--gold); }

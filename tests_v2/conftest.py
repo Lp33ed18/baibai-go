@@ -281,3 +281,10 @@ def play_count(page):
 
 def route_id(page):
     return page.evaluate("() => window.__baibai && window.__baibai.routeId")
+
+
+def finish_recording(page, testid, wait_ms=4000):
+    """錄音改成要自己按一下結束（第 12 區）：等 wait_ms 毫秒，還在錄就再按一下。"""
+    page.wait_for_timeout(wait_ms)
+    if page.evaluate("() => !!(window.__baibai.recording && window.__baibai.recording().on)"):
+        page.get_by_test_id(testid).click()

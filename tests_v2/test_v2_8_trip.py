@@ -146,8 +146,12 @@ def test_bus_nav_in_browser(app):
         page.get_by_test_id("type-submit").click()
         page.get_by_test_id("confirm-yes").wait_for(state="visible", timeout=30000)
         page.get_by_test_id("confirm-yes").click()
-        btn = page.get_by_test_id("bus-nav").first
-        btn.wait_for(state="visible", timeout=30000)
+        # 第 11 區改操作：點有公車的卡片 → 在路線頁按「🚌 搭公車去」
+        card = page.locator("[data-testid=result-card][data-has-bus='1']").first
+        card.wait_for(state="visible", timeout=30000)
+        card.locator("h2").click()   # 點標題（卡片中間是公車框，點了會開時刻表）
+        btn = page.get_by_test_id("choose-bus")
+        btn.wait_for(state="visible", timeout=10000)
         btn.click()
         page.get_by_test_id("trip-phase").wait_for(state="visible", timeout=20000)
         page.get_by_test_id("sim-speed").select_option("100")

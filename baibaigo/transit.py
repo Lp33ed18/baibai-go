@@ -147,6 +147,72 @@ class Transit:
         return {"source": self.source, "walk_only_min": round(walk_only_min, 1), "options": options,
                 "recommend": recommend, "note": note, "depart_at": depart.strftime("%Y-%m-%dT%H:%M")}
 
+    # ----- 推薦出發時間 -----
+    def suggest(self, start, temple, walk_only_min, date, n=3, want_bus=False, start_time=None):
+        """推薦出發時間：那天「大概幾點以後」（start_time，"HH:MM"）出得了門的公車班次，往回推出門時間（留 5 分鐘）。
+
+        start_time 沒給：今天＝現在，其他天＝07:00；今天的話一律不早於現在（已經開走的不推薦）。
+        直接用那天的時刻表算全部班次（不再一班一班重新規劃）。
+        回傳 {"kind": "bus", "from", "times": 前 n 班, "all": 全部（最多 30 班）}
+        或 {"kind": "walk", "from", "times": [{"leave", "arrive", "walk_min"}], "note"}。
+        """
+        day = datetime.strptime(date, "%Y-%m-%d").date()
+        now = datetime.now(TZ)
+        now_min = now.hour * 60 + now.minute
+        frm = _min(start_time) if start_time else (now_min if day == now.date() else 7 * 60)
+        if day == now.date():
+            frm = max(frm, now_min)
+        walk = round(walk_only_min)
+        best = {}
+        for c in self._day_trips(start, temple, day.weekday()):
+            leave = c["dep"] - c["walk1"] - 5
+            if leave < frm or c["dep"] >= 24 * 60:
+                continue
+            total = c["walk1"] + c["walk2"] + round(c["arr"] - c["dep"]) + 5
+            k = int(round(c["dep"]))
+            if k not in best or total < best[k]["total_min"]:
+                best[k] = {"leave": _hhmm(leave), "departure": _hhmm(c["dep"]), "route_name": c["route_name"],
+                           "board_stop": c["board_stop"], "total_min": total}
+        cands = [best[k] for k in sorted(best)]
+        if cands:  # 繞遠路的班次（比最快的多 15 分鐘以上）不推薦
+            fastest = min(x["total_min"] for x in cands)
+            cands = [x for x in cands if x["total_min"] <= fastest + 15]
+        cands = cands[:30]
+        if cands and (want_bus or min(x["total_min"] for x in cands) < walk_only_min):
+            return {"kind": "bus", "from": _hhmm(frm), "times": cands[:n], "all": cands}
+        out = {"kind": "walk", "from": _hhmm(frm),
+               "times": [{"leave": _hhmm(frm), "arrive": _hhmm(frm + walk), "walk_min": walk}], "note": None}
+        if not cands:
+            out["note"] = f"這天 {_hhmm(frm)} 以後沒有公車了，走路不用等車，隨時可以出發。"
+        return out
+
+    def _day_trips(self, start, temple, weekday):
+        """那天（weekday）所有「走到站牌 → 坐車 → 走到廟」的班次：{dep, arr（分鐘）, walk1, walk2, route_name, board_stop}。"""
+        s_lat, s_lon = start
+        t_lat, t_lon = temple["lat"], temple["lon"]
+        for r in self._data()["routes"]:
+            stops = r["stops"]
+            near_s = [(km(s_lat, s_lon, st["lat"], st["lon"]) * 1000, i) for i, st in enumerate(stops)]
+            near_t = [(km(t_lat, t_lon, st["lat"], st["lon"]) * 1000, j) for j, st in enumerate(stops)]
+            near_s = [x for x in near_s if x[0] <= WALK_RADIUS_M]
+            near_t = [x for x in near_t if x[0] <= WALK_RADIUS_M]
+            if not near_s or not near_t:
+                continue
+            cum = _cum_km(stops)
+            for ds, i in near_s:
+                for dt, j in near_t:
+                    if j <= i:
+                        continue
+                    walk1, walk2 = round(ds / 1000 / WALK_KMH * 60), round(dt / 1000 / WALK_KMH * 60)
+                    for trip in r["trips"]:
+                        if trip["days"][weekday] != "1":
+                            continue
+                        dep, arr = _time_at(trip["times"], i, cum), _time_at(trip["times"], j, cum)
+                        if dep is None or arr is None or arr < dep:
+                            continue
+                        yield {"dep": dep, "arr": arr, "walk1": walk1, "walk2": walk2,
+                               "route_name": r["name"], "board_stop": stops[i]["name"]}
+
     # ----- 詳細頁用 -----
     def timetable(self, route, i, weekday):
         """這一天在第 i 站的所有發車時刻（班表沒寫這站的班次用估計值補上），由早到晚、不重複。"""

@@ -49,6 +49,11 @@ def test_map_click_sets_start_and_refreshes(app):
         page = new_page(browser)
         sent = capture_recommend(page)
         type_to_results(page, app.base, preset_index=0)
+        # 第 11 區改操作：要先按「📍 改出發地點」才會用點地圖改起點
+        pick = page.get_by_test_id("start-pick")
+        pick.click()
+        assert pick.get_attribute("aria-pressed") == "true", "按了「改出發地點」按鈕沒有變成開著"
+        assert page.get_by_test_id("start-pick-hint").is_visible(), "按了「改出發地點」要有提示文字"
         x, y = free_map_point(page, 0.15, 0.8)
         want = page.evaluate("([x, y]) => window.__baibai.pointToLatLng(x, y)", [x, y])
         page.mouse.click(x, y)
@@ -60,4 +65,5 @@ def test_map_click_sets_start_and_refreshes(app):
         assert len(sent) >= 2, "在地圖上點了新起點，卻沒有重新推薦"
         st = sent[-1]["start"]
         assert haversine_m(st["lat"], st["lon"], want["lat"], want["lon"]) < 30, "重新推薦的起點不是點的位置"
+        assert pick.get_attribute("aria-pressed") == "false", "改完起點後「改出發地點」要自動關掉"
         browser.close()
